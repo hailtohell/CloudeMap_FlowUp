@@ -9,8 +9,8 @@ guide targets on CloudeMap's map, with the way to them. Both addons are required
 
 ## Features
 
-- **Guide targets:** the places FlowUp's current step sends you to, as pins with FlowUp's own
-  icons. All the targets of a group step show at once, and the ones you're done with drop off.
+- **Guide targets:** the places FlowUp's current step sends you to, as pins that look like
+  FlowUp's own. All the targets of a group step show at once, and the ones you're done with drop off.
 - **FlowUp's tooltips:** hover a pin for FlowUp's own step tooltip.
 - **Areas:** a step that covers an area (kill or gather around a place) shows it as FlowUp does,
   a tinted disc with a ring.
@@ -40,7 +40,9 @@ Written against FlowUp 1.2.19, checked with 1.2.23.
 ## Credits
 
 - The icon is half CloudeMap's own, half original art; nothing of FlowUp's art is used.
-- The area discs use FlowUp's `circle` texture from your FlowUp folder (GPL-3.0-or-later).
+- The pins are drawn from FlowUp's circle, ring and step icons (GPL-3.0-or-later) with Liberation
+  Sans Bold (SIL OFL 1.1), and the area discs use FlowUp's `circle` texture from your FlowUp folder.
+  FlowUp's logo is not used.
 
 ## License
 

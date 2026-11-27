@@ -1,4 +1,4 @@
-# Draws CloudeMap_FlowUp's icon (CloudeMap's icon split with an original half) and its pin.
+# Draws CloudeMap_FlowUp's icon (CloudeMap's icon split with an original half). Pins: make_pins.py.
 import sys, math
 from PIL import Image, ImageDraw, ImageFilter
 cm_icon, out_dir = sys.argv[1], sys.argv[2]
@@ -36,13 +36,3 @@ icon.paste(half, (0, 0), mask)
 ImageDraw.Draw(icon).line([(S, 40), (40, S)], fill=(200, 160, 60, 255), width=10)
 icon.resize((128, 128), Image.LANCZOS).save(out_dir + "/Icon.tga")
 icon.resize((256, 256), Image.LANCZOS).save("/home/claude/gfx/icon_preview.png")
-
-# --- pin: a dark disc with a cyan ring and a gold chevron
-P = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-d = ImageDraw.Draw(P)
-d.ellipse([20, 20, S - 20, S - 20], fill=(0, 0, 0, 170))
-d.ellipse([36, 36, S - 36, S - 36], fill=NAVY, outline=CYAN, width=44)
-chevron(d, S // 2, 200, 100, 90, 48, GOLD)
-chevron(d, S // 2, 300, 100, 90, 48, GOLD)
-P.resize((64, 64), Image.LANCZOS).save(out_dir + "/Pin.tga")
-P.resize((128, 128), Image.LANCZOS).save("/home/claude/gfx/pin_preview.png")

@@ -15,9 +15,9 @@ local CAT = "flowup"                    -- the targets' pins
 local CAT_AREA = "flowupareas"          -- their areas (no pins: a switch in CloudeMap's Pins list)
 local CAT_PATH = "flowuppath"           -- the way to them (likewise)
 local MEDIA = "Interface\\AddOns\\FlowUp\\Media\\"        -- (its GPL textures: circle for the areas)
-local OWN_PIN = "Interface\\AddOns\\CloudeMap_FlowUp\\Gfx\\Pin"
+local GFX = "Interface\\AddOns\\CloudeMap_FlowUp\\Gfx\\"
+local OWN_PIN = GFX .. "Pin_C"          -- a plain target ("o"), when FlowUp's pin tells nothing more
 -- FlowUp's logo is All Rights Reserved and "may only be shown as part of FlowUp": never shown here
-local function IsLogo(t) return type(t) == "string" and t:lower():find("flowup\\media\\logo", 1, true) ~= nil end
 local ACCENT = { 0, 0.69, 0.81 }        -- FlowUp's default accent
 local MIN_PIN = 16
 local SEGS = 48                         -- segments of an area's outline
@@ -142,24 +142,27 @@ local function InInstance()
     return ok and True(v)
 end
 
--- the icon FlowUp painted on its pin for this step (atlas, or file and texture coordinates)
-local function IconOf(f)
-    local ic = f and rawget(f, "icon")
-    if type(ic) ~= "table" or not Shown(ic) then return end
-    if ic.GetAtlas then
-        local ok, a = pcall(ic.GetAtlas, ic)
-        if ok and type(a) == "string" and not Secret(a) and a ~= "" then return { atlas = a } end
-    end
-    if not ic.GetTexture then return end
-    local ok, t = pcall(ic.GetTexture, ic)
-    if not ok or Secret(t) or (type(t) ~= "string" and type(t) ~= "number") or t == "" then return end
-    if IsLogo(t) then return end
-    local out = { texture = t }
-    if ic.GetTexCoord then
-        local ok2, ulx, uly, llx, lly, urx, ury = pcall(ic.GetTexCoord, ic)
-        if ok2 and Num(ulx) and Num(uly) and Num(lly) and Num(urx) then out.texCoord = { ulx, urx, uly, lly } end
-    end
-    return out
+-- Our pins look like FlowUp's own: its circle and ring with the step's glyph or icon in the middle,
+-- drawn ahead of time into Gfx\\Pin_*.tga (tools/make_pins.py). The choice is FlowUp's own
+-- (UI.lua SetIcon, as MapPin.lua's Paint calls it): a group target is { t = "C", o = its kind };
+-- a step's own kind (kill, loot, group, fork) gets its icon, else the game atlas for its event or
+-- type (a quest, a hand-in, a dungeon: drawn with their glyph; a flight master or innkeeper: the
+-- atlas itself), else the glyph of its type. A /way waypoint has no type: FlowUp shows its logo
+-- there, which is never shown here, so it gets the plain "o".
+local GLYPH_PIN = { C = true, A = true, T = true, K = true, V = true, S = true, N = true, D = true }
+local STEP_PIN = { kill = true, loot = true, group = true, fork = true }
+local ATLAS_T = { A = "A", T = "T", D = "D" }
+local ATLAS_EV = { taxi = "FlightMaster", bind = "Innkeeper", hearth = "Innkeeper" }
+local function OwnPin(key) return { texture = GFX .. "Pin_" .. key } end
+local function SpotIcon(sp)
+    local s = sp.s
+    local t, o, ev
+    if sp.tg then t, o = "C", sp.tg.o else t, o, ev = s.t, s.o, s.ev end
+    if type(o) == "string" and STEP_PIN[o] then return OwnPin(o) end
+    if type(ev) == "string" and ATLAS_EV[ev] then return { atlas = ATLAS_EV[ev] } end
+    if type(t) == "string" and ATLAS_T[t] then return OwnPin(ATLAS_T[t]) end
+    if type(t) == "string" and GLYPH_PIN[t] then return OwnPin(t) end
+    return OwnPin("C")
 end
 
 ---------------------------------------------------------------------------
@@ -396,7 +399,10 @@ end
 ---------------------------------------------------------------------------
 local function Signature(spots)
     local t = {}
-    for _, sp in ipairs(spots) do t[#t + 1] = sp.m .. ":" .. sp.x .. ":" .. sp.y .. ":" .. tostring(sp.r) end
+    for _, sp in ipairs(spots) do
+        local ic = SpotIcon(sp)
+        t[#t + 1] = sp.m .. ":" .. sp.x .. ":" .. sp.y .. ":" .. tostring(sp.r) .. ":" .. tostring(ic.atlas or ic.texture)
+    end
     return table.concat(t, "|")
 end
 
@@ -404,9 +410,9 @@ local function Publish()
     local cm = CM()
     local pins = {}
     for _, sp in ipairs(st.spots) do
-        local icon = st.icon or {}
+        local icon = SpotIcon(sp)
         pins[#pins + 1] = { map = sp.m, x = sp.x / 100, y = sp.y / 100, atlas = icon.atlas, texture = icon.texture,
-            texCoord = icon.texCoord, name = "FlowUp", spot = sp, onEnter = Enter, onLeave = Leave, onClick = Click }
+            name = "FlowUp", spot = sp, onEnter = Enter, onLeave = Leave, onClick = Click }
     end
     cm.SetPins(CAT, pins)
 end
@@ -414,7 +420,7 @@ end
 local function Read()
     st.reads = st.reads + 1
     st.readAt = Now()
-    local step, live, icon = nil, {}, nil
+    local step, live = nil, {}
     if not OwnPinOff() then
         for _, f in ipairs(AllPins()) do
             if Shown(f) then
@@ -422,31 +428,27 @@ local function Read()
                 step = step or sp.s
                 if sp.s == step then
                     live[sp.tg or sp] = true
-                    icon = icon or IconOf(f)
                 end
             end
         end
     end
     if step then
         st.step, st.src = step, "FlowUp's minimap pins"
-        st.icon = icon                  -- nil (a letter, or FlowUp's logo): our own pin
     elseif OwnPinOff() then
-        st.step, st.src, st.icon = nil, "none (FlowUp's own map pin is off: CloudeMap shows the game's waypoint)", nil
+        st.step, st.src = nil, "none (FlowUp's own map pin is off: CloudeMap shows the game's waypoint)", nil
     elseif st.step then
         -- nothing on the minimap: the step is elsewhere (another continent, or we are in an
         -- instance), or FlowUp has none. On the step's own continent, it has none.
         local first = StepSpots(st.step, live)[1]
         local here = not InInstance() and HeroContinent()
         if not first or (here and here == ContinentOf(first.m)) then
-            st.step, st.src, st.icon = nil, "none", nil
+            st.step, st.src = nil, "none"
         else
             st.src = "kept from earlier (the target is not on this continent)"
         end
     end
     local spots = st.step and StepSpots(st.step, live) or {}
-    local ic = st.icon or {}
-    local sig = Signature(spots) .. "#" .. tostring(ic.atlas or ic.texture)
-        .. (ic.texCoord and ("," .. table.concat(ic.texCoord, ",")) or "")
+    local sig = Signature(spots)
     st.spots = spots
     if sig ~= st.sig then
         st.sig = sig

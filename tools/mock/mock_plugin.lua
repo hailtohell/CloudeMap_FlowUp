@@ -325,8 +325,8 @@ end
 FlowUpDB = { opts = {} }
 local step = { t = "K", plain = "Kill boars", g = {
     { m = 1501, x = 40, y = 40, r = 60, q = 100 },
-    { m = 1501, x = 60, y = 55, q = 101 },
-    { m = 1501, x = 60, y = 55, q = 101 },      -- a duplicate: one pin
+    { m = 1501, x = 60, y = 55, q = 101, o = "kill" },
+    { m = 1501, x = 60, y = 55, q = 101, o = "kill" },      -- a duplicate: one pin
     { m = 1502, x = 20, y = 70, q = 102 },
 } }
 local p1 = FlowUpPin({ s = step, tg = step.g[1], m = 1501, x = 40, y = 40, r = 60 }, true)
@@ -354,7 +354,7 @@ print("category registered: " .. tostring(C ~= nil) .. " | always " .. tostring(
 PNS.Read(); Ticks(2)
 print(("targets %d (want 3: one dup, none done) | lines %d | areas %d"):format(Pins(), Lines(), #(PNS.state.areas or {})))
 local first = C.pins[1]
-print(("first pin: map %s %.2f %.2f tex %s tc %s"):format(first.map, first.x, first.y, tostring(first.texture), first.texCoord and table.concat(first.texCoord, ",") or "nil"))
+print(("first pin: map %s %.2f %.2f tex %s | second (a kill target) %s"):format(first.map, first.x, first.y, tostring(first.texture), tostring(C.pins[2].texture)))
 print("hero line: " .. tostring(PNS.state.heroPoly ~= nil))
 
 -- tooltips: FlowUp's own, then a target FlowUp has no pin for
@@ -424,7 +424,13 @@ do
     print(("guide step right click (want 0 clears): %d"):format(menu))
     p1.icon.tex, p1.icon.tc = "Interface\\Icons\\INV_Misc_Bone_HumanSkull_01", { 0.1, 0.9, 0.1, 0.9 }
     p1.sp = { s = step, tg = step.g[1], m = 1501, x = 40, y = 40, r = 60 }; Fire("QUEST_LOG_UPDATE"); RunLaters()
-    print("back on the guide step, icon: " .. tostring(C.pins[1].texture))
+    print("back on the guide step, icon: " .. tostring(C.pins[1].texture) .. " | hand-in step: " .. tostring((function()
+        p1.sp = { s = { t = "T", m = 1501, x = 45, y = 45 }, m = 1501, x = 45, y = 45 }; Fire("QUEST_LOG_UPDATE"); RunLaters()
+        local t = C.pins[1].texture
+        p1.sp = { s = { t = "K", ev = "taxi", m = 1501, x = 46, y = 45 }, m = 1501, x = 46, y = 45 }; Fire("QUEST_LOG_UPDATE"); RunLaters()
+        local a = C.pins[1].atlas
+        p1.sp = { s = step, tg = step.g[1], m = 1501, x = 40, y = 40, r = 60 }; Fire("QUEST_LOG_UPDATE"); RunLaters()
+        return t .. " | taxi step atlas: " .. tostring(a) end)()))
 end
 
 -- zoom, toggle
