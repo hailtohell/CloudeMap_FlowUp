@@ -14,7 +14,10 @@ local _, ns = ...
 local CAT = "flowup"                    -- the targets' pins
 local CAT_AREA = "flowupareas"          -- their areas (no pins: a switch in CloudeMap's Pins list)
 local CAT_PATH = "flowuppath"           -- the way to them (likewise)
-local MEDIA = "Interface\\AddOns\\FlowUp\\Media\\"
+local MEDIA = "Interface\\AddOns\\FlowUp\\Media\\"        -- (its GPL textures: circle for the areas)
+local OWN_PIN = "Interface\\AddOns\\CloudeMap_FlowUp\\Gfx\\Pin"
+-- FlowUp's logo is All Rights Reserved and "may only be shown as part of FlowUp": never shown here
+local function IsLogo(t) return type(t) == "string" and t:lower():find("flowup\\media\\logo", 1, true) ~= nil end
 local ACCENT = { 0, 0.69, 0.81 }        -- FlowUp's default accent
 local MIN_PIN = 16
 local SEGS = 48                         -- segments of an area's outline
@@ -150,6 +153,7 @@ local function IconOf(f)
     if not ic.GetTexture then return end
     local ok, t = pcall(ic.GetTexture, ic)
     if not ok or Secret(t) or (type(t) ~= "string" and type(t) ~= "number") or t == "" then return end
+    if IsLogo(t) then return end
     local out = { texture = t }
     if ic.GetTexCoord then
         local ok2, ulx, uly, llx, lly, urx, ury = pcall(ic.GetTexCoord, ic)
@@ -425,7 +429,7 @@ local function Read()
     end
     if step then
         st.step, st.src = step, "FlowUp's minimap pins"
-        if icon then st.icon = icon end
+        st.icon = icon                  -- nil (a letter, or FlowUp's logo): our own pin
     elseif OwnPinOff() then
         st.step, st.src, st.icon = nil, "none (FlowUp's own map pin is off: CloudeMap shows the game's waypoint)", nil
     elseif st.step then
@@ -506,7 +510,7 @@ local function Hook()
     local cm, M = CM(), Map()
     if st.hooked or not (cm and M and M.version >= 1) then return end
     cm.RegisterCategory(CAT, { name = "FlowUp: guide targets", addon = "FlowUp", order = 440, minScale = 0,
-        size = 22, minSize = MIN_PIN, always = true, texture = MEDIA .. "logo" })
+        size = 22, minSize = MIN_PIN, always = true, texture = OWN_PIN })
     M.OnRedraw(Redraw)
     cm.RegisterCategory(CAT_AREA, { name = "FlowUp: target areas", addon = "FlowUp", order = 441, noCount = true })
     cm.RegisterCategory(CAT_PATH, { name = "FlowUp: way to the targets", addon = "FlowUp", order = 442, noCount = true })

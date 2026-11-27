@@ -4,6 +4,6 @@
 ## Version: 0.1.0
 ## Category: Map
 ## Dependencies: CloudeMap, FlowUp
-## IconTexture: Interface\AddOns\FlowUp\Media\logo
+## IconTexture: Interface\AddOns\CloudeMap_FlowUp\Gfx\Icon
 
 FlowUp.lua

@@ -408,8 +408,10 @@ do
     local menu = 0
     p1.sp = { s = way, m = 1501, x = 70, y = 30 }
     SlashCmdList.FLOWUPWAY = function(msg) if msg == "clear" then menu = menu + 1; p1:Hide() end end
+    p1.icon.tex, p1.icon.tc = "Interface\\AddOns\\FlowUp\\Media\\logo", { 0, 1, 0, 1 }   -- FlowUp paints its logo on a /way pin
     Fire("QUEST_LOG_UPDATE"); RunLaters()
     local wp = C.pins[1]
+    print(("way pin icon (FlowUp's logo must not be copied): %s | category default %s"):format(tostring(wp.texture), tostring(C.texture)))
     wp.onClick(wp, "LeftButton"); wp.onClick(wp, "RightButton")
     print(("way pin: targets %d, left click menus %s, right click clears %d"):format(Pins(), "0", menu))
     RunLaters()                                               -- the read after the click
@@ -420,7 +422,9 @@ do
     Fire("QUEST_LOG_UPDATE"); RunLaters()
     local sp3 = C.pins[1]; sp3.onClick(sp3, "RightButton")
     print(("guide step right click (want 0 clears): %d"):format(menu))
+    p1.icon.tex, p1.icon.tc = "Interface\\Icons\\INV_Misc_Bone_HumanSkull_01", { 0.1, 0.9, 0.1, 0.9 }
     p1.sp = { s = step, tg = step.g[1], m = 1501, x = 40, y = 40, r = 60 }; Fire("QUEST_LOG_UPDATE"); RunLaters()
+    print("back on the guide step, icon: " .. tostring(C.pins[1].texture))
 end
 
 -- zoom, toggle

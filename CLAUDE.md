@@ -56,8 +56,12 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
   instances). Then the last step is kept, unless the player is on that step's continent (FlowUp
   would show it, so it has none) or FlowUp's own map pin option is off (`FlowUpDB.opts.mapPin ==
   false`: FlowUp sets the game waypoint, which CloudeMap draws itself).
-- **Icon:** copied from FlowUp's pin icon (atlas, or file plus texture coordinates); the category
-  default is FlowUp's logo (`Interface\AddOns\FlowUp\Media\logo`, referenced, not copied).
+- **Icon:** copied from FlowUp's pin icon (atlas, or file plus texture coordinates), reset with
+  every step. **FlowUp's logo is never shown:** `Media\logo.tga` (and `Media\ban_*.tga`, the
+  `Routes` folder) are All Rights Reserved and "may only be shown as part of FlowUp", so `IsLogo`
+  drops it (FlowUp paints it on `/way` pins) and our own `Gfx\Pin.tga` shows instead, as it does
+  for a step FlowUp marks with a letter. The TOC icon is our own `Gfx\Icon.tga`. FlowUp's other
+  media (`circle`, `ring`) are GPL like the rest of FlowUp and may be used.
 - **Tooltip:** FlowUp's own, by calling the OnEnter/OnLeave of a FlowUp pin (shown or hidden) whose
   `sp.s` is the same step (same `tg` preferred), then moving the tooltip onto our pin. Side effect:
   FlowUp's minimap pin grows while ours is hovered (its own OnEnter does that). Fallback: "FlowUp"
@@ -88,6 +92,9 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
 
 ## Tools
 
+- `tools/make_icons.py` (needs pillow): draws `Gfx/Icon.tga` (CloudeMap's icon split diagonally
+  with an original half: a dashed way to an area ring, gold chevrons) and `Gfx/Pin.tga`:
+  `python3 -I tools/make_icons.py <CloudeMap folder>/Gfx/CloudeMap.tga Gfx`. Nothing of FlowUp's art.
 - `tools/mock/`: a Lua 5.1 mock of the game (from `CloudeMap_ShortestPath/tools/mock/`, loading
   CloudeMap by its TOC). Needs CloudeMap's folder:
   `PLUGIN_DIR=<this repo> python3 -I tools/mock/run_mock.py <CloudeMap folder> xy tools/mock/mock_plugin.lua`.

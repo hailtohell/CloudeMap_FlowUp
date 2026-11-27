@@ -37,6 +37,11 @@ markers, without changing or hooking anything of FlowUp's. So:
 
 Written against FlowUp 1.2.19, checked with 1.2.23.
 
+## Credits
+
+- The icon is half CloudeMap's own, half original art; nothing of FlowUp's art is used.
+- The area discs use FlowUp's `circle` texture from your FlowUp folder (GPL-3.0-or-later).
+
 ## License
 
 GNU General Public License v3 or later, see `LICENSE`.
