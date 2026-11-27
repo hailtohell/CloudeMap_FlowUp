@@ -11,7 +11,9 @@
 
 local _, ns = ...
 
-local CAT = "flowup"
+local CAT = "flowup"                    -- the targets' pins
+local CAT_AREA = "flowupareas"          -- their areas (no pins: a switch in CloudeMap's Pins list)
+local CAT_PATH = "flowuppath"           -- the way to them (likewise)
 local MEDIA = "Interface\\AddOns\\FlowUp\\Media\\"
 local ACCENT = { 0, 0.69, 0.81 }        -- FlowUp's default accent
 local MIN_PIN = 16
@@ -32,7 +34,7 @@ local function Num(v) if not Secret(v) and type(v) == "number" and v == v then r
 local function True(v) return not Secret(v) and v == true end
 local function CM() return rawget(_G, "CloudeMap") end
 local function Map() local cm = CM(); return cm and cm.Map end
-local function On() local cm = CM(); return cm and cm.IsEnabled and cm.IsEnabled(CAT) end
+local function On(id) local cm = CM(); return cm and cm.IsEnabled and cm.IsEnabled(id) end
 local function Now() return GetTime and GetTime() or 0 end
 
 local function FlowUpDB()
@@ -270,6 +272,7 @@ local function Shapes()
                 local rx, ry = sp.r * y[1], sp.r * y[2]
                 st.areas[#st.areas + 1] = { cx, cy, rx, ry }
                 local p = Poly(RING_A, 1.5)
+                p.area = true
                 for k = 0, SEGS do
                     local t = k / SEGS * 2 * pi
                     p[#p + 1] = cx + rx * cos(t); p[#p + 1] = cy + ry * sin(t)
@@ -350,8 +353,9 @@ local function Draw()
     if not view then return end
     Frame(view, level)
     local used, nd = 0, 0
-    if On() then
-        local r, g, b = ACCENT[1], ACCENT[2], ACCENT[3]
+    local areasOn, pathOn = On(CAT_AREA), On(CAT_PATH)
+    local r, g, b = ACCENT[1], ACCENT[2], ACCENT[3]
+    if areasOn then
         for _, a in ipairs(st.areas or {}) do
             nd = nd + 1
             local d = Disc(nd)
@@ -361,8 +365,10 @@ local function Draw()
             d:SetVertexColor(r, g, b, AREA_A)
             d:Show()
         end
-        for _, p in ipairs(st.polys) do
-            local w = p.w
+    end
+    for _, p in ipairs(st.polys) do
+        local w = p.w
+        if (p.area and areasOn) or (not p.area and pathOn) then
             for i = 1, #p - 3, 2 do
                 used = used + 1
                 local l = Line(used)
@@ -502,7 +508,9 @@ local function Hook()
     cm.RegisterCategory(CAT, { name = "FlowUp: guide targets", addon = "FlowUp", order = 440, minScale = 0,
         size = 22, minSize = MIN_PIN, always = true, texture = MEDIA .. "logo" })
     M.OnRedraw(Redraw)
-    M.OnToggle(function(id) if id == CAT then Draw() end end)
+    cm.RegisterCategory(CAT_AREA, { name = "FlowUp: target areas", addon = "FlowUp", order = 441, noCount = true })
+    cm.RegisterCategory(CAT_PATH, { name = "FlowUp: way to the targets", addon = "FlowUp", order = 442, noCount = true })
+    M.OnToggle(function(id) if id == CAT_AREA or id == CAT_PATH then Draw() end end)
     M.Status(Status)
     st.hooked = true
     Read()

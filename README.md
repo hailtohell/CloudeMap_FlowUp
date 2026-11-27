@@ -19,7 +19,8 @@ guide targets on CloudeMap's map, with the way to them. Both addons are required
   walking route isn't available to other addons.
 - **`/way` waypoints:** a waypoint set with FlowUp's `/way` or `/fway` shows as a target too.
   Right-click it on CloudeMap to remove it.
-- On every map and at every zoom, with its own toggle in CloudeMap's Pins list, under Other addons.
+- On every map and at every zoom. CloudeMap's Pins list, under Other addons → FlowUp, has a toggle
+  each for the targets, their areas and the way to them.
 - `/cmap status` shows what the plugin reads from FlowUp.
 
 ## How it gets FlowUp's targets

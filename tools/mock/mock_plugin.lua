@@ -427,10 +427,18 @@ end
 local before = Lines()
 view.scripts.OnMouseWheel(view, 1); frames(3)
 print(("zoom: lines %d (before %d) scale %s"):format(Lines(), before, tostring(PNS.state.scale)))
-CloudeMap.SetEnabled("flowup", false); frames(2)
-print("toggled off: lines " .. Lines())
+local function Discs() local n = 0 for _, d in ipairs(PNS.state.discs) do if rawget(d, "shown") then n = n + 1 end end return n end
+print(("menu: %s | %s | %s"):format(CloudeMap.cats.flowup.name, tostring(CloudeMap.cats.flowupareas and CloudeMap.cats.flowupareas.name), tostring(CloudeMap.cats.flowuppath and CloudeMap.cats.flowuppath.name)))
+print(("all on: lines %d discs %d pins %d"):format(Lines(), Discs(), Pins()))
+CloudeMap.SetEnabled("flowupareas", false); frames(2)
+print(("areas off: lines %d (want 4: path only, outline plus colour) discs %d"):format(Lines(), Discs()))
+CloudeMap.SetEnabled("flowuppath", false); frames(2)
+print(("areas and path off: lines %d discs %d"):format(Lines(), Discs()))
+CloudeMap.SetEnabled("flowupareas", true); frames(2)
+print(("path off only: lines %d (want 96: the ring) discs %d"):format(Lines(), Discs()))
+CloudeMap.SetEnabled("flowuppath", true); CloudeMap.SetEnabled("flowup", false); frames(2)
+print(("pins off: lines %d discs %d, pins drawn by CloudeMap %s"):format(Lines(), Discs(), tostring(CloudeMap.IsEnabled("flowup"))))
 CloudeMap.SetEnabled("flowup", true); frames(2)
-print("toggled on: lines " .. Lines())
 print("STATUS " .. tostring(ns.bridge.PluginStatus()))
 for _, f in ipairs({ PNS.Read }) do local i = debug.getinfo(f, "uS"); print(("Read upvalues: %d"):format(i.nups)) end
 for _, l in ipairs(out) do io.write(l, "\n") end

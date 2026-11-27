@@ -81,6 +81,9 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
   hero's end of the line (when the hero moved 2 screen pixels), and after a walk of about 30 yards
   (2.5 canvas units, at most once a second) it reads FlowUp again, because FlowUp ticks some steps
   by arriving somewhere, which no game event announces.
+- **Toggles** (CloudeMap's Pins list, Other addons → FlowUp), each on its own: `flowup` the pins,
+  `flowupareas` the areas (discs and rings), `flowuppath` the way (hero line and legs). The last two
+  are categories with no pins (`noCount`), used only as switches; `OnToggle` redraws.
 - `/cmap status` gives targets, where the step came from, FlowUp pins shown, lines and reads.
 
 ## Tools
@@ -89,7 +92,7 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
   CloudeMap by its TOC). Needs CloudeMap's folder:
   `PLUGIN_DIR=<this repo> python3 -I tools/mock/run_mock.py <CloudeMap folder> xy tools/mock/mock_plugin.lua`.
   It fakes FlowUp's minimap pins and checks targets, dedupe, done targets, icon, tooltips, the hero
-  line following, re-reads, another continent, FlowUp's pin option off, zoom, toggle and status.
+  line following, re-reads, another continent, FlowUp's pin option off, `/way` right-click, zoom, the three toggles and status.
 
 ## Open items
 
