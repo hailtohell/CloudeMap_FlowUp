@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: CloudeMap: FlowUp
+## Notes: Shows FlowUp Forever's guide targets on CloudeMap, with their areas and the way to them.
+## Version: 0.1.0
+## Category: Map
+## Dependencies: CloudeMap, FlowUp
+## IconTexture: Interface\AddOns\FlowUp\Media\logo
+
+FlowUp.lua

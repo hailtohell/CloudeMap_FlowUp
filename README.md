@@ -1,0 +1,41 @@
+# CloudeMap: FlowUp
+
+> **AI disclaimer:** this plugin's code and this README were written with an AI assistant (Claude,
+> by Anthropic), directed, tested and reviewed in game by a human. Expect the occasional rough
+> edge; use it at your own risk.
+
+A plugin for [CloudeMap](https://github.com/hailtohell/CloudeMap) that shows FlowUp Forever's
+guide targets on CloudeMap's map, with the way to them. Both addons are required.
+
+## Features
+
+- **Guide targets:** the places FlowUp's current step sends you to, as pins with FlowUp's own
+  icons. All the targets of a group step show at once, and the ones you're done with drop off.
+- **FlowUp's tooltips:** hover a pin for FlowUp's own step tooltip.
+- **Areas:** a step that covers an area (kill or gather around a place) shows it as FlowUp does,
+  a tinted disc with a ring.
+- **The way there:** a line from you to the nearest target that follows you as you move, then
+  fainter lines on through the other targets, nearest first. It is a straight line: FlowUp's own
+  walking route isn't available to other addons.
+- **`/way` waypoints:** a waypoint set with FlowUp's `/way` or `/fway` shows as a target too.
+  Right-click it on CloudeMap to remove it.
+- On every map and at every zoom, with its own toggle in CloudeMap's Pins list, under Other addons.
+- `/cmap status` shows what the plugin reads from FlowUp.
+
+## How it gets FlowUp's targets
+
+FlowUp has no interface for other addons. The plugin reads the targets from FlowUp's own minimap
+markers, without changing or hooking anything of FlowUp's. So:
+
+- a target on another continent (FlowUp shows none there) keeps the last step seen until FlowUp
+  shows the next one;
+- with FlowUp's own map pin switched off in its options, nothing is shown here: FlowUp then sets
+  the game's map pin, which CloudeMap shows by itself;
+- while CloudeMap is open, FlowUp is read again every 30 yards or so that you walk, because FlowUp
+  ticks some steps off when you arrive somewhere.
+
+Written against FlowUp 1.2.19, checked with 1.2.23.
+
+## License
+
+GNU General Public License v3 or later, see `LICENSE`.
