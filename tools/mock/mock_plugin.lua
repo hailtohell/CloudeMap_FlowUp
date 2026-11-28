@@ -332,6 +332,42 @@ local step = { t = "K", plain = "Kill boars", g = {
 local p1 = FlowUpPin({ s = step, tg = step.g[1], m = 1501, x = 40, y = 40, r = 60 }, true)
 local stale = FlowUpPin({ s = { m = 1501, x = 1, y = 1 }, m = 1501, x = 1, y = 1 }, false)   -- an old one, hidden
 
+-- Shortest Path Forever's walking API (2.7+): answers later, as its path queue does ------------
+local walkCalls, walkQ, walkRefuse = {}, {}, nil
+local walkFrom = {}
+ShortestPathForever = { API = { version = 2, minor = 13,
+    WalkPath = function(owner, from, to, cb)
+        walkCalls[#walkCalls + 1] = owner
+        walkFrom[#walkFrom + 1] = from == "player" and "player" or "place"
+        if walkRefuse then return nil, walkRefuse end
+        if from == "player" then
+            if PLAYER_UNAVAILABLE then return nil, "unavailable" end
+            local m = C_Map.GetBestMapForUnit("player")
+            local pos = C_Map.GetPlayerMapPosition(m, "player")
+            local x, y = pos.x, pos.y
+            if x == nil then x, y = pos:GetXY() end
+            from = { map = m, x = x, y = y }
+        end
+        local q = { owner = owner, cb = cb, from = from, to = to }
+        for i = #walkQ, 1, -1 do if walkQ[i].owner == owner then table.remove(walkQ, i) end end   -- one per owner
+        walkQ[#walkQ + 1] = q
+        return function() for i = #walkQ, 1, -1 do if walkQ[i] == q then table.remove(walkQ, i) end end end
+    end } }
+local function RunWalks()
+    for _ = 1, 20 do
+        local q = table.remove(walkQ, 1)
+        if not q then return end
+        local w = {}
+        for i = 0, 10 do   -- a bend, as a walk round a hill
+            local t = i / 10
+            w[#w + 1] = { map = q.from.map, x = q.from.x + (q.to.x - q.from.x) * t + 0.03 * math.sin(t * math.pi),
+                          y = q.from.y + (q.to.y - q.from.y) * t }
+        end
+        local function cont(m) return (m >= 1501 and m <= 1524 or m == 1414) and 1 or 0 end
+        if cont(q.from.map) ~= cont(q.to.map) then q.cb(nil, "outside") else q.cb({ waypoints = w, yards = 300, navVersion = "1.48.1" }) end
+    end
+end
+
 -- the plugin --------------------------------------------------------------------------
 PNS = {}
 for _, n in ipairs({ "FlowUp.lua" }) do local f = assert(loadfile(os.getenv("PLUGIN_DIR") .. "/" .. n)); f("CloudeMap_FlowUp", PNS) end
@@ -433,6 +469,84 @@ do
         return t .. " | taxi step atlas: " .. tostring(a) end)()))
 end
 
+-- walking paths from Shortest Path
+do
+    pu, pv = 0.5, 0.5; frames(2)
+    do local M = CloudeMap.Map; local hx, hy = M.Hero(); local cx, cy = M.ToCanvas(1501, 0.5, 0.5)
+       print(("mock geometry: hero %.1f,%.1f vs map point %.1f,%.1f"):format(hx, hy, cx, cy)) end
+    p1:Show(); p1.sp = { s = step, tg = step.g[1], m = 1501, x = 40, y = 40, r = 60 }
+    questDone[101] = false
+    walkQ = {}; walkCalls = {}
+    PNS.state.walks.askedAt = -1e9
+    Fire("QUEST_LOG_UPDATE"); RunLaters()
+    local hp = PNS.state.heroPoly
+    print(("before the answer: hero line points %d (straight), asks %s"):format(hp and #hp / 2 or 0, table.concat(walkCalls, ",")))
+    RunWalks(); RunWalks()
+    hp = PNS.state.heroPoly
+    local legs = 0 for _, l in pairs(PNS.state.walks.legs) do if l then legs = legs + 1 end end
+    print(("after: hero line points %d, legs walked %d, asks %s"):format(hp and #hp / 2 or 0, legs, table.concat(walkCalls, ",")))
+    print("STATUS " .. PNS.Status())
+    -- walking along it: no new ask; walking far off it: a new one
+    walkCalls = {}
+    pu, pv = 0.5003, 0.4997; frames(2); Ticks(3)   -- a few steps (the mock's hero and map positions only agree near the centre)
+    print(("along the way: asks %d (%s), progress %d, off %.2f"):format(#walkCalls, table.concat(walkCalls, ","), PNS.state.walks.walk and PNS.state.walks.walk.prog or -1, PNS.state.walks.walk and PNS.state.walks.walk.off or -1))
+    pu, pv = 0.5, 0.7; frames(2); PNS.state.walks.askedAt = -1e9; Ticks(3)
+    print(("well off the way: asks %d (%s)"):format(#walkCalls, table.concat(walkCalls, ",")))
+    RunWalks()
+    -- in combat Shortest Path refuses: the line is straight, and the walk comes back afterwards
+    walkRefuse = "combat"; walkCalls = {}
+    PNS.state.walks.walk = nil; PNS.state.walks.askedAt = -1e9; PNS.state.walks.failKey = nil
+    Fire("QUEST_LOG_UPDATE"); RunLaters()
+    hp = PNS.state.heroPoly
+    print(("in combat: hero line points %d | %s"):format(hp and #hp / 2 or 0, PNS.Status():match("way: [^,]*")))
+    walkRefuse = nil; PNS.state.walks.askedAt = -1e9; PNS.state.walks.failKey = nil
+    Fire("PLAYER_REGEN_ENABLED"); RunLaters(); RunWalks()
+    hp = PNS.state.heroPoly
+    print(("out of combat: hero line points %d"):format(hp and #hp / 2 or 0))
+    -- the way switched off: nothing is asked
+    CloudeMap.SetEnabled("flowuppath", false); walkCalls = {}; PNS.state.walks.walk = nil; PNS.state.walks.askedAt = -1e9
+    Fire("QUEST_LOG_UPDATE"); RunLaters()
+    print("way off, asks: " .. #walkCalls)
+    CloudeMap.SetEnabled("flowuppath", true); RunLaters(); RunWalks()
+    -- without Shortest Path
+    local keep = ShortestPathForever; ShortestPathForever = nil
+    PNS.state.walks.walk = nil; Fire("QUEST_LOG_UPDATE"); RunLaters()
+    hp = PNS.state.heroPoly
+    print(("without Shortest Path: hero line points %d | %s"):format(hp and #hp / 2 or 0, PNS.Status():match("way: [^,]*")))
+    ShortestPathForever = keep
+    pu, pv = 0.5, 0.5; frames(2)
+    PNS.state.walks.askedAt = -1e9; Fire("QUEST_LOG_UPDATE"); RunLaters(); RunWalks(); RunWalks()
+end
+
+-- API 2.13: the hero's walk starts at "player" (its floor); legs from places; older APIs from places
+do
+    walkFrom = {}; PNS.state.walks.walk = nil; PNS.state.walks.askedAt = -1e9; PNS.state.walks.failKey = nil
+    Fire("QUEST_LOG_UPDATE"); RunLaters(); RunWalks()
+    print(("2.13 hero walk from: %s | %s"):format(walkFrom[1] or "-", PNS.Status():match("way: [^,]*")))
+    PLAYER_UNAVAILABLE = true; walkFrom = {}; PNS.state.walks.walk = nil; PNS.state.walks.askedAt = -1e9
+    Fire("QUEST_LOG_UPDATE"); RunLaters(); RunWalks()
+    print(("player unavailable: tried %s, walk %s"):format(table.concat(walkFrom, ","), tostring(PNS.state.walks.walk ~= nil)))
+    PLAYER_UNAVAILABLE = nil
+    ShortestPathForever.API.minor = 11; walkFrom = {}; PNS.state.walks.walk = nil; PNS.state.walks.askedAt = -1e9
+    Fire("QUEST_LOG_UPDATE"); RunLaters(); RunWalks()
+    print(("2.11 hero walk from: %s"):format(walkFrom[1] or "-"))
+    ShortestPathForever.API.minor = 13
+end
+
+-- a walk point inside a city CloudeMap draws bigger goes onto the city's own map (Ironforge in Dun Morogh)
+do
+    local GIP = C_Map.GetMapInfoAtPosition
+    C_Map.GetMapInfoAtPosition = function(m, x, y)
+        if m == 1415 and x >= 0.34 and x <= 0.39 and y >= 0.15 and y <= 0.18 then return { mapID = 1453 } end
+        return { mapID = m }
+    end
+    local m, x, y = PNS.Deepest(1415, 0.365, 0.165)
+    print(("city point: map %d at %.2f, %.2f (want 1453 at 0.50, 0.50)"):format(m, x, y))
+    m, x, y = PNS.Deepest(1415, 0.5, 0.5)
+    print(("outside the city: map %d at %.2f, %.2f (want 1415 at 0.50, 0.50)"):format(m, x, y))
+    C_Map.GetMapInfoAtPosition = GIP
+end
+
 -- zoom, toggle
 local before = Lines()
 view.scripts.OnMouseWheel(view, 1); frames(3)
@@ -441,7 +555,7 @@ local function Discs() local n = 0 for _, d in ipairs(PNS.state.discs) do if raw
 print(("menu: %s | %s | %s"):format(CloudeMap.cats.flowup.name, tostring(CloudeMap.cats.flowupareas and CloudeMap.cats.flowupareas.name), tostring(CloudeMap.cats.flowuppath and CloudeMap.cats.flowuppath.name)))
 print(("all on: lines %d discs %d pins %d"):format(Lines(), Discs(), Pins()))
 CloudeMap.SetEnabled("flowupareas", false); frames(2)
-print(("areas off: lines %d (want 4: path only, outline plus colour) discs %d"):format(Lines(), Discs()))
+print(("areas off: lines %d (the way only) discs %d"):format(Lines(), Discs()))
 CloudeMap.SetEnabled("flowuppath", false); frames(2)
 print(("areas and path off: lines %d discs %d"):format(Lines(), Discs()))
 CloudeMap.SetEnabled("flowupareas", true); frames(2)

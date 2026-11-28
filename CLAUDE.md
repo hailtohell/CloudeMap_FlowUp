@@ -78,14 +78,40 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
   FlowUp also removes it within 10 yards (no event: the walking re-read picks that up).
 - **Shapes** (canvas units, redrawn on zoom): each area as a FlowUp-style disc (`Media\circle`,
   alpha 0.13) and ring (48 segments), radius in yards via `C_Map.GetMapWorldSize` (fallback
-  `GetWorldPosFromMapPos` at 0,0 and 1,1); the **way**: a straight line from the hero to the
-  nearest target, then faint legs on through the rest (nearest first). No hero line in an instance
-  or when the target is on another continent. FlowUp's own walking path (`WalkLine.lua`) is
-  private and its drawn lines carry no data, so it can't be followed.
-- **Lines** are CloudeMap-style `CreateLine` pairs (dark outline plus FlowUp's default accent
-  `0, 0.69, 0.81`) on the plugin's own frame at the pins' level, anchored to CloudeMap's pin layer.
+  `GetWorldPosFromMapPos` at 0,0 and 1,1); the **way**: from the hero to the nearest target, then
+  fainter legs on through the rest (nearest first, at most 8 walked). No hero line in an instance
+  or when the target is on another continent.
+- **Walking paths come from Shortest Path Forever** (Andy, 2026-11-27: "so I can use both at the
+  same time"), an optional dependency (`## OptionalDeps: ShortestPathForever` in the TOC: loaded
+  first when installed, never required; every use goes through `SPF()`, which finds its API or nil): its public `ShortestPathForever.API.WalkPath(owner, from, to, callback)` (API 2.7+,
+  `Core/APIWalks.lua`), with places as `{ map = uiMapID, x, y }` (0..1); the answer is
+  `{ waypoints = { {map, x, y} ... }, yards, navVersion }` or nil and a reason (`combat`,
+  `nodata`, `loading`, `invalid`, ...). It runs on Shortest Path's own path queue and frame budget,
+  starts no journey and keeps one request per owner, so it never touches Shortest Path's own
+  journey. Owners: `"CloudeMap_FlowUp"` for the hero's walk, `"CloudeMap_FlowUp legs"` for the legs
+  (one at a time, cached until the step changes). The hero's walk is asked again when the nearest
+  target changes or the hero is more than 2 canvas units (about 23 yards) off it, at most every 2 s
+  (10 s after a failure for the same target); the line runs from the hero to the walk point
+  nearest the hero (searched 40 points ahead of the last). In combat, without Shortest Path, or on
+  failure the line is straight; `PLAYER_REGEN_ENABLED` asks again. Nothing is asked while the way's
+  toggle is off. FlowUp's own walking path (`WalkLine.lua`) stays private and unused.
+- **The hero's walk starts at `"player"`** where Shortest Path offers it (API 2.13, its 1.49.0, from
+  Andy's report #1409): on the floor the player is on, as its journeys do, so a walk from inside
+  Ironforge leaves through the gates instead of over the mountain. Older APIs, or a refusal
+  `"unavailable"` (no live place: instance, taxi), fall back to the player's map position. Legs
+  between targets start from places, as before. `/cmap status` says which ("from your floor" or
+  "from your map position").
+- **Cities drawn bigger (Ironforge):** CloudeMap draws a city with its own map enlarged on top of
+  its zone and places the hero there, while Shortest Path names a walk's points on the zone (Dun
+  Morogh). `Deepest` moves each walk point, and each target (`Where`, cached on the spot), onto
+  the deepest child map at that place (`C_Map.GetMapInfoAtPosition` and `GetMapRectOnMap`, up to 3
+  levels), so the walk through Ironforge is drawn on Ironforge's map. Andy's report, 2026-11-27:
+  the line jumped from the hero in Ironforge straight to the gate.
+- **Lines** are CloudeMap-style `CreateLine` pairs (long walks thinned to a segment every 4 screen
+  pixels, at most 1500): dark outline plus FlowUp's default accent
+  `0, 0.69, 0.81`, on the plugin's own frame at the pins' level, anchored to CloudeMap's pin layer.
 - **When it reads:** at login, on CloudeMap's `OnRedraw`, and 0.4 s after quest, zone, level and
-  entering-world events (one `C_Timer.After` at a time). The plugin's frame is a child of
+  entering-world events and leaving combat (one `C_Timer.After` at a time). The plugin's frame is a child of
   CloudeMap's view, so its OnUpdate runs only while CloudeMap is shown: every 0.2 s it moves the
   hero's end of the line (when the hero moved 2 screen pixels), and after a walk of about 30 yards
   (2.5 canvas units, at most once a second) it reads FlowUp again, because FlowUp ticks some steps
@@ -93,20 +119,23 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
 - **Toggles** (CloudeMap's Pins list, Other addons → FlowUp), each on its own: `flowup` the pins,
   `flowupareas` the areas (discs and rings), `flowuppath` the way (hero line and legs). The last two
   are categories with no pins (`noCount`), used only as switches; `OnToggle` redraws.
-- `/cmap status` gives targets, where the step came from, FlowUp pins shown, lines and reads.
+- `/cmap status` gives targets, where the step came from, FlowUp pins shown, lines, reads, the way
+  (Shortest Path's walk and its points, or straight and why) and the legs walked.
 
 ## Tools
 
 - `tools/make_pins.py` (needs pillow): draws `Gfx/Pin_*.tga` from an unpacked FlowUp folder:
   `python3 -I tools/make_pins.py <FlowUp folder> Gfx`. Rerun it if FlowUp changes its pin art.
 - `tools/make_icons.py` (needs pillow): draws `Gfx/Icon.tga` (CloudeMap's icon split diagonally
-  with an original half: a dashed way to an area ring, gold chevrons)
-    `python3 -I tools/make_icons.py <CloudeMap folder>/Gfx/CloudeMap.tga Gfx`. Nothing of FlowUp's art.
+  with an original half: a dashed way to an area ring, gold chevrons):
+  `python3 -I tools/make_icons.py <CloudeMap folder>/Gfx/CloudeMap.tga Gfx`. Nothing of FlowUp's art.
 - `tools/mock/`: a Lua 5.1 mock of the game (from `CloudeMap_ShortestPath/tools/mock/`, loading
   CloudeMap by its TOC). Needs CloudeMap's folder:
   `PLUGIN_DIR=<this repo> python3 -I tools/mock/run_mock.py <CloudeMap folder> xy tools/mock/mock_plugin.lua`.
   It fakes FlowUp's minimap pins and checks targets, dedupe, done targets, icon, tooltips, the hero
-  line following, re-reads, another continent, FlowUp's pin option off, `/way` right-click, zoom, the three toggles and status.
+  line following, re-reads, another continent, FlowUp's pin option off, `/way` right-click, Shortest Path's walks (answer,
+  progress, off the way, combat, toggle off, not installed), a point in a city, the `"player"` start (2.13, unavailable,
+  2.11), zoom, the three toggles and status.
 
 ## Open items
 
@@ -115,5 +144,6 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
 - The source is FlowUp's `MapPin.lua`, written against 1.2.19 and checked unchanged for us in 1.2.23
   (1.2.23 only added the `/way` pin's right-click and its 10-yard auto-clear); if FlowUp renames `sp`, `ring`, `glyph` or `icon`,
   nothing is found (status shows 0 pins).
-- A bridge file inside FlowUp (`FlowUpBridge` global) would give exact targets, FlowUp's walking
-  path and change callbacks; Andy turned it down for now.
+- A bridge file inside FlowUp (`FlowUpBridge` global) would give exact targets and change
+  callbacks; Andy turned it down for now.
+- **Not yet checked in game:** Shortest Path's walks on CloudeMap (into caves, across zone edges).

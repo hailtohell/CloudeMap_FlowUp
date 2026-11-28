@@ -23,6 +23,8 @@ local MIN_PIN = 16
 local SEGS = 48                         -- segments of an area's outline
 local AREA_A, RING_A = 0.13, 0.8
 local LATER_A = 0.45                    -- the legs between the other targets recede
+local STEP = 4                          -- screen pixels between the points of a drawn walk
+local MAX_LINES = 1500
 local HERO_EVERY = 0.2                  -- while CloudeMap is shown: how often the hero's end is checked
 local MOVED = 2                         -- screen pixels the hero moves before the line follows
 local READ_MOVED = 2.5                  -- canvas units the hero walks (about 30 yards) before FlowUp is read again
@@ -259,10 +261,154 @@ local function Yards(m)
     return c
 end
 
-local function Poly(alpha, width, closed)
+local function Poly(alpha, width)
     local p = { a = alpha, w = width }
     st.polys[#st.polys + 1] = p
     return p
+end
+
+---------------------------------------------------------------------------
+-- Walks: Shortest Path Forever's public walking search (API.WalkPath, API 2.7+), over its own nav
+-- data and under its own frame budget. It starts no journey and keeps its requests by owner, so it
+-- never touches a journey of Shortest Path's own. Without it (not installed, in combat, no nav data
+-- for the place, another continent) the way is a straight line.
+---------------------------------------------------------------------------
+local OWNER, LEG_OWNER = "CloudeMap_FlowUp", "CloudeMap_FlowUp legs"
+local ASK_GAP = 2           -- seconds between two asks for the hero's walk
+local RETRY = 10            -- after a failed ask for a target, before asking again
+local OFF = 2               -- canvas units (about 23 yards) off the walk before a new one is asked for
+local AHEAD = 40            -- walk points looked at ahead of the hero's progress
+local MAX_LEGS = 8          -- walks between the other targets, at most
+local W = { askedAt = -1e9, legs = {}, legQ = {} }
+st.walks = W
+
+local function SPF()
+    local t = rawget(_G, "ShortestPathForever")
+    local api = type(t) == "table" and rawget(t, "API")
+    if type(api) == "table" and type(api.WalkPath) == "function" then return api end
+end
+local function Key(sp) return sp.m .. ":" .. sp.x .. ":" .. sp.y end
+local function Place(sp) return { map = sp.m, x = sp.x / 100, y = sp.y / 100 } end
+local function HerePlace()
+    if not (C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return end
+    local ok, m = pcall(C_Map.GetBestMapForUnit, "player")
+    if not (ok and Num(m)) then return end
+    local ok2, pos = pcall(C_Map.GetPlayerMapPosition, m, "player")
+    if not (ok2 and type(pos) == "table") then return end
+    local x, y = pos.x, pos.y
+    if (x == nil or y == nil) and pos.GetXY then x, y = pos:GetXY() end
+    if Num(x) and Num(y) then return { map = m, x = x, y = y } end
+end
+-- The map a point really lies on: Shortest Path names a walk's points on the zone (Dun Morogh),
+-- while CloudeMap draws a city with its own map (Ironforge) bigger, on top, and places the hero
+-- there. A point in such a city is moved onto the city's map, as the hero is. Maps CloudeMap does
+-- not draw (caves) are lifted back up by its ToCanvas.
+local function Deepest(m, x, y)
+    if not (C_Map.GetMapInfoAtPosition and C_Map.GetMapRectOnMap) then return m, x, y end
+    for _ = 1, 3 do
+        local ok, info = pcall(C_Map.GetMapInfoAtPosition, m, x, y)
+        local c = ok and type(info) == "table" and Num(info.mapID)
+        if not c or c == m then break end
+        local ok2, l, r, t, b = pcall(C_Map.GetMapRectOnMap, c, m)
+        if not (ok2 and Num(l) and Num(r) and Num(t) and Num(b)) or r <= l or b <= t then break end
+        local cx, cy = (x - l) / (r - l), (y - t) / (b - t)
+        if cx < 0 or cx > 1 or cy < 0 or cy > 1 then break end
+        m, x, y = c, cx, cy
+    end
+    return m, x, y
+end
+-- a target where CloudeMap draws it (map, x, y in 0..1), worked out once per spot
+local function Where(sp)
+    if not sp.dm then sp.dm, sp.dx, sp.dy = Deepest(sp.m, sp.x / 100, sp.y / 100) end
+    return sp.dm, sp.dx, sp.dy
+end
+-- a walk's waypoints on the canvas, as one flat list x1, y1, x2, y2 ...
+local function Canvas(path)
+    local M = Map()
+    local pts = {}
+    if type(path) ~= "table" or type(path.waypoints) ~= "table" then return end
+    for _, w in ipairs(path.waypoints) do
+        if type(w) == "table" and Num(w.map) and Num(w.x) and Num(w.y) then
+            local cx, cy = M.ToCanvas(Deepest(w.map, w.x, w.y))
+            if cx then pts[#pts + 1] = cx; pts[#pts + 1] = cy end
+        end
+    end
+    if #pts >= 4 then return pts end
+end
+
+local Refresh               -- (after a walk comes back: shapes and drawing again)
+-- the hero's walk to the nearest target
+local function AskWalk(sp)
+    local api = SPF()
+    if not api then W.reason = "Shortest Path Forever is not loaded"; return end
+    local key = Key(sp)
+    if W.pending == key or Now() - W.askedAt < ASK_GAP then return end
+    if W.failKey == key and Now() - (W.failAt or 0) < RETRY then return end
+    -- From Shortest Path 1.49.0 (API 2.13) the walk can start at "player": on the floor the player is
+    -- on, as a journey does (inside Ironforge, out through the gates; our report, its #1409). Before,
+    -- or where it has no live place for the player, from the player's map position.
+    local live = api.version == 2 and (tonumber(api.minor) or 0) >= 13
+    local from = live and "player" or HerePlace()
+    if not from then return end
+    W.askedAt, W.pending = Now(), key
+    local function Done(path, reason)
+        if W.pending ~= key then return end
+        W.pending = nil
+        local pts = Canvas(path)
+        if pts then
+            W.walk, W.reason = { key = key, pts = pts, prog = 1 }, nil
+        else
+            W.reason, W.failKey, W.failAt = tostring(reason or "no path"), key, Now()
+            if W.walk and W.walk.key ~= key then W.walk = nil end
+        end
+        if Refresh then Refresh() end
+    end
+    local ok, cancel, why = pcall(api.WalkPath, OWNER, from, Place(sp), Done)
+    if live and ok and not cancel and why == "unavailable" then
+        local here = HerePlace()
+        if here then from = here; ok, cancel, why = pcall(api.WalkPath, OWNER, here, Place(sp), Done) end
+    end
+    W.from = from == "player" and "your floor" or "your map position"
+    if not (ok and cancel) then
+        W.pending = nil
+        W.reason, W.failKey, W.failAt = tostring(ok and why or "error"), key, Now()
+    end
+end
+
+-- walks between the other targets: one at a time, kept until the step changes
+local function AskLeg()
+    local api = SPF()
+    if not api or W.legBusy then return end
+    local job = table.remove(W.legQ, 1)
+    if not job then return end
+    local key = job.key
+    W.legBusy = key
+    local function Done(path)
+        if W.legBusy ~= key then return end
+        W.legBusy = nil
+        W.legs[key] = Canvas(path) or false
+        if Refresh then Refresh() end
+        AskLeg()
+    end
+    local ok, cancel = pcall(api.WalkPath, LEG_OWNER, Place(job.a), Place(job.b), Done)
+    if not (ok and cancel) then
+        W.legBusy = nil
+        W.legs[key] = false
+        AskLeg()
+    end
+end
+local function Leg(a, b)
+    local key = Key(a) .. ">" .. Key(b)
+    local leg = W.legs[key]
+    if leg ~= nil then return leg or nil end
+    if W.legBusy ~= key then
+        for _, j in ipairs(W.legQ) do if j.key == key then return end end
+        W.legQ[#W.legQ + 1] = { key = key, a = a, b = b }
+    end
+end
+-- a new step: its walks between targets are no longer wanted
+local function ForgetLegs()
+    W.legs, W.legQ, W.legBusy = {}, {}, nil
 end
 
 local function Shapes()
@@ -271,10 +417,11 @@ local function Shapes()
     if not M then return end
     local pts = {}
     for _, sp in ipairs(st.spots) do
-        local cx, cy = M.ToCanvas(sp.m, sp.x / 100, sp.y / 100)
+        local dm, dx, dy = Where(sp)
+        local cx, cy = M.ToCanvas(dm, dx, dy)
         if cx then
             pts[#pts + 1] = { cx, cy, sp }
-            local y = sp.r and sp.r > 0 and Yards(sp.m)
+            local y = sp.r and sp.r > 0 and Yards(dm)
             if y then
                 local rx, ry = sp.r * y[1], sp.r * y[2]
                 st.areas[#st.areas + 1] = { cx, cy, rx, ry }
@@ -307,16 +454,50 @@ local function Shapes()
     end
     local first = order[1]
     local there = ContinentOf(first[3].m)
+    st.wantWalk = nil
     if hx and not InInstance() and (not here or not there or here == there) then
         local p = Poly(1, 2.5)
-        p[1], p[2], p[3], p[4] = hx, hy, first[1], first[2]
         p.hero = true
+        p[1], p[2] = hx, hy
+        local w = W.walk
+        if w and w.key == Key(first[3]) then
+            -- on from the walk point nearest the hero, a little way ahead of where it was
+            local pts, best, bd = w.pts, w.prog, nil
+            for j = w.prog, math.min(#pts / 2, w.prog + AHEAD) do
+                local d = (pts[2 * j - 1] - hx) ^ 2 + (pts[2 * j] - hy) ^ 2
+                if not bd or d < bd then best, bd = j, d end
+            end
+            w.prog, w.off = best, bd and sqrt(bd) or 0
+            for j = best, #pts / 2 do p[#p + 1] = pts[2 * j - 1]; p[#p + 1] = pts[2 * j] end
+            if w.off > OFF then st.wantWalk = first[3] end
+        else
+            p[3], p[4] = first[1], first[2]
+            st.wantWalk = first[3]
+        end
         st.heroPoly = p
     end
-    if #order > 1 then
+    for k = 2, math.min(#order, MAX_LEGS + 1) do
+        local a, b = order[k - 1], order[k]
         local p = Poly(LATER_A, 2)
-        for _, q in ipairs(order) do p[#p + 1] = q[1]; p[#p + 1] = q[2] end
+        local leg = Leg(a[3], b[3])
+        if leg then
+            for i = 1, #leg do p[i] = leg[i] end
+        else
+            p[1], p[2], p[3], p[4] = a[1], a[2], b[1], b[2]
+        end
     end
+    for k = MAX_LEGS + 2, #order do
+        local p = Poly(LATER_A, 2)
+        p[1], p[2], p[3], p[4] = order[k - 1][1], order[k - 1][2], order[k][1], order[k][2]
+    end
+end
+
+-- what Shapes found wanting: the hero's walk, then the legs (asked outside Shapes, as an answer
+-- may come at once and draw again)
+local function Ask()
+    if not On(CAT_PATH) then return end
+    if st.wantWalk then AskWalk(st.wantWalk) end
+    AskLeg()
 end
 
 ---------------------------------------------------------------------------
@@ -376,16 +557,22 @@ local function Draw()
     for _, p in ipairs(st.polys) do
         local w = p.w
         if (p.area and areasOn) or (not p.area and pathOn) then
-            for i = 1, #p - 3, 2 do
-                used = used + 1
-                local l = Line(used)
-                local ax, ay, bx, by = p[i] * sc, -p[i + 1] * sc, p[i + 2] * sc, -p[i + 3] * sc
-                l.o:SetThickness(w * 2); l.c:SetThickness(w)
-                l.o:SetStartPoint("TOPLEFT", layer, ax, ay); l.o:SetEndPoint("TOPLEFT", layer, bx, by)
-                l.c:SetStartPoint("TOPLEFT", layer, ax, ay); l.c:SetEndPoint("TOPLEFT", layer, bx, by)
-                l.o:SetColorTexture(0, 0, 0, 0.7 * p.a)
-                l.c:SetColorTexture(r, g, b, p.a)
-                l.o:Show(); l.c:Show()
+            -- a walk has many points: a segment at least every STEP screen pixels (and the last)
+            local n = #p
+            local ax, ay = p[1] * sc, -p[2] * sc
+            for i = 3, n - 1, 2 do
+                local bx, by = p[i] * sc, -p[i + 1] * sc
+                if (i + 1 == n or (bx - ax) ^ 2 + (by - ay) ^ 2 >= STEP * STEP) and used < MAX_LINES then
+                    used = used + 1
+                    local l = Line(used)
+                    l.o:SetThickness(w * 2); l.c:SetThickness(w)
+                    l.o:SetStartPoint("TOPLEFT", layer, ax, ay); l.o:SetEndPoint("TOPLEFT", layer, bx, by)
+                    l.c:SetStartPoint("TOPLEFT", layer, ax, ay); l.c:SetEndPoint("TOPLEFT", layer, bx, by)
+                    l.o:SetColorTexture(0, 0, 0, 0.7 * p.a)
+                    l.c:SetColorTexture(r, g, b, p.a)
+                    l.o:Show(); l.c:Show()
+                    ax, ay = bx, by
+                end
             end
         end
     end
@@ -411,7 +598,8 @@ local function Publish()
     local pins = {}
     for _, sp in ipairs(st.spots) do
         local icon = SpotIcon(sp)
-        pins[#pins + 1] = { map = sp.m, x = sp.x / 100, y = sp.y / 100, atlas = icon.atlas, texture = icon.texture,
+        local dm, dx, dy = Where(sp)
+        pins[#pins + 1] = { map = dm, x = dx, y = dy, atlas = icon.atlas, texture = icon.texture,
             name = "FlowUp", spot = sp, onEnter = Enter, onLeave = Leave, onClick = Click }
     end
     cm.SetPins(CAT, pins)
@@ -452,10 +640,12 @@ local function Read()
     st.spots = spots
     if sig ~= st.sig then
         st.sig = sig
+        ForgetLegs()
         Publish()
     end
     Shapes()
     Draw()
+    Ask()
     local hx, hy = Map().Hero()
     st.hx, st.hy = hx, hy
     st.rx, st.ry = hx, hy
@@ -489,8 +679,11 @@ function Tick(el)
     end
     if st.heroPoly and (not st.hx or ((hx - st.hx) ^ 2 + (hy - st.hy) ^ 2) * sc * sc >= MOVED * MOVED) then
         st.hx, st.hy = hx, hy
-        st.heroPoly[1], st.heroPoly[2] = hx, hy
+        Shapes()
         Draw()
+        Ask()
+    elseif st.wantWalk then
+        Ask()               -- (an ask held back by its gap)
     end
 end
 
@@ -498,14 +691,23 @@ end
 -- Hooking up, once both addons are there
 ---------------------------------------------------------------------------
 local function Redraw(scale)
-    if scale ~= st.scale then Shapes(); Draw() end
+    if scale ~= st.scale then Shapes(); Draw(); Ask() end
 end
+function Refresh() Shapes(); Draw(); AskLeg() end
 
 local function Status()
     local n = 0
     for _, f in ipairs(AllPins()) do if Shown(f) then n = n + 1 end end
-    return ("FlowUp: %d targets, step from %s, %d FlowUp minimap pins shown, %d lines, %d reads"):format(
-        #st.spots, st.src, n, st.shown or 0, st.reads)
+    local walk
+    if not SPF() then walk = "straight (Shortest Path Forever is not loaded)"
+    elseif W.walk then walk = ("Shortest Path's walk from %s, %d points%s"):format(W.from or "you", #W.walk.pts / 2,
+        W.pending and ", asking again" or "")
+    elseif W.pending then walk = "asking Shortest Path"
+    else walk = "straight (" .. tostring(W.reason or "nothing asked yet") .. ")" end
+    local legs = 0
+    for _, l in pairs(W.legs) do if l then legs = legs + 1 end end
+    return ("FlowUp: %d targets, step from %s, %d FlowUp minimap pins shown, %d lines, %d reads, way: %s, %d legs walked"):format(
+        #st.spots, st.src, n, st.shown or 0, st.reads, walk, legs)
 end
 
 local function Hook()
@@ -516,7 +718,7 @@ local function Hook()
     M.OnRedraw(Redraw)
     cm.RegisterCategory(CAT_AREA, { name = "FlowUp: target areas", addon = "FlowUp", order = 441, noCount = true })
     cm.RegisterCategory(CAT_PATH, { name = "FlowUp: way to the targets", addon = "FlowUp", order = 442, noCount = true })
-    M.OnToggle(function(id) if id == CAT_AREA or id == CAT_PATH then Draw() end end)
+    M.OnToggle(function(id) if id == CAT_AREA or id == CAT_PATH then Draw(); Ask() end end)
     M.Status(Status)
     st.hooked = true
     Read()
@@ -525,11 +727,12 @@ end
 local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_LOGIN")
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "QUEST_LOG_UPDATE",
-    "ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED_INDOORS", "PLAYER_LEVEL_UP" }) do
+    "ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED_INDOORS", "PLAYER_LEVEL_UP",
+    "PLAYER_REGEN_ENABLED" }) do         -- (out of combat: Shortest Path answers again)
     pcall(f.RegisterEvent, f, e)
 end
 f:SetScript("OnEvent", function(_, e)
     if e == "PLAYER_LOGIN" then pcall(Hook) return end
     if st.hooked then Later() end
 end)
-ns.Read, ns.Status = Read, Status
+ns.Read, ns.Status, ns.Deepest = Read, Status, Deepest

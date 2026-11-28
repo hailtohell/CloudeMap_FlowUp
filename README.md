@@ -15,8 +15,12 @@ guide targets on CloudeMap's map, with the way to them. Both addons are required
 - **Areas:** a step that covers an area (kill or gather around a place) shows it as FlowUp does,
   a tinted disc with a ring.
 - **The way there:** a line from you to the nearest target that follows you as you move, then
-  fainter lines on through the other targets, nearest first. It is a straight line: FlowUp's own
-  walking route isn't available to other addons.
+  fainter lines on through the other targets, nearest first. With
+  [Shortest Path Forever](https://github.com/cjber/shortest-path-forever) installed, the lines
+  follow its walking paths round hills, walls and water; without it (or in combat) they are
+  straight. This never touches a journey of Shortest Path's own, so both can be used at once.
+  Shortest Path 1.49.0 or later starts the walk on the floor you're on (out of Ironforge through
+  its gates, not over the mountain).
 - **`/way` waypoints:** a waypoint set with FlowUp's `/way` or `/fway` shows as a target too.
   Right-click it on CloudeMap to remove it.
 - On every map and at every zoom. CloudeMap's Pins list, under Other addons → FlowUp, has a toggle
