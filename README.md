@@ -4,8 +4,21 @@
 > by Anthropic), directed, tested and reviewed in game by a human. Expect the occasional rough
 > edge; use it at your own risk.
 
-A plugin for [CloudeMap](https://www.curseforge.com/wow/addons/cloudemap) that shows FlowUp Forever's
-guide targets on CloudeMap's map, with the way to them. Both addons are required.
+A plugin for [CloudeMap](https://www.curseforge.com/wow/addons/cloudemap) that shows
+[FlowUp Forever](https://www.curseforge.com/wow/addons/flowup-forever)'s guide targets on
+CloudeMap's map, with the way to them.
+
+## Requirements
+
+- **Required:** [CloudeMap](https://www.curseforge.com/wow/addons/cloudemap), the seamless world map
+  this plugin draws on
+- **Required:** [FlowUp Forever](https://www.curseforge.com/wow/addons/flowup-forever), the leveling
+  guide whose targets are shown (tested with 1.2.19 to 1.2.29)
+- **Optional, for the route:** [Shortest Path Forever](https://www.curseforge.com/wow/addons/shortest-path-forever),
+  1.50.3 or later for the full route
+- **Recommended alongside:** [CloudeMap: Shortest Path](https://github.com/hailtohell/CloudeMap_ShortestPath),
+  to see your own journey on CloudeMap too
+- WoW Forever (Interface 16001)
 
 ## Features
 
@@ -16,7 +29,7 @@ guide targets on CloudeMap's map, with the way to them. Both addons are required
   a tinted disc with a ring.
 - **The way there:** from you to the nearest target, following you as you move, then on through
   the other targets, nearest first. With
-  [Shortest Path Forever](https://github.com/cjber/shortest-path-forever) installed (optional), it
+  Shortest Path Forever installed (optional), it
   is the route Shortest Path would take, drawn the way
   [CloudeMap: Shortest Path](https://github.com/hailtohell/CloudeMap_ShortestPath) draws a journey:
   walks as breadcrumb dots round hills, walls and water, flights along their flight paths, boats and
@@ -45,7 +58,7 @@ markers, without changing or hooking anything of FlowUp's. So:
 - while CloudeMap is open, FlowUp is read again every 30 yards or so that you walk, because FlowUp
   ticks some steps off when you arrive somewhere.
 
-Written against FlowUp 1.2.19, checked with 1.2.23.
+Written against FlowUp 1.2.19, checked up to 1.2.29.
 
 ## Credits
 
