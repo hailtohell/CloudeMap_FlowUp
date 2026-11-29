@@ -101,6 +101,41 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
   `"unavailable"` (no live place: instance, taxi), fall back to the player's map position. Legs
   between targets start from places, as before. `/cmap status` says which ("from your floor" or
   "from your map position").
+- **The hero's way is Shortest Path's full route** from its 1.50.3 (API 2.15): `API.PlanRoute(owner,
+  from, to, callback)` (Andy's request, its #1445) plans the route a journey would take, with the
+  player's own route settings (hearthstone, teleports, flights, boats, walks), and answers
+  `{ seconds, legs = { { mode, text, seconds, from?, to?, waypoints? } }, navVersion }` without
+  starting any journey, guidance or pin. One request per owner (`"CloudeMap_FlowUp"`), refusals as
+  `WalkPath`. `Parts` turns it into what is drawn, **as CloudeMap_ShortestPath 0.1.4 draws a
+  journey** (Andy, 2026-11-29: "feature parity"): a walk as breadcrumb dots along its `waypoints`
+  (Shortest Path's `media\Dot`: 6 px dot over a 9 px dark rim, every 11 px, at most 1200, wider apart
+  beyond; straight from/to when it has no bends; lines instead of dots without Shortest Path, as
+  the texture is its), a flight along its flight paths and a boat or zeppelin along the ship's
+  path round the land (`Paths.lua`: `ns.FlightPath`, `ns.ShipPath`, the plugin's FlightPath /
+  LegPath / Trace / Bridge, returning flat canvas lists), every other leg straight; each in
+  Shortest Path's colour for its kind (`LEG_COLOR`: flight green, boat blue, zeppelin red-orange,
+  lift and tram orange, teleport, portal and passage purple), tinted blue. The first leg is drawn
+  full, later legs recede (`LATER_A` 0.45, the plugin's `LATER`). The walked legs between group
+  targets are dots too.
+- **Transport data:** `Transit.lua` and `Lanes.lua` are copies of CloudeMap_ShortestPath's (0.1.4;
+  generated there from Shortest Path Forever 1.50.4 by its `tools/gen_transit.py` and
+  `gen_lanes.py`). When that plugin regenerates them, copy them here again (only the first comment
+  line names this plugin). They are loaded into this addon's own namespace (`ns.TRANSIT`,
+  `ns.LANES`).
+- **The route in the tooltip:** below FlowUp's own tooltip on the pin the route leads to,
+  `RouteTip` adds "Route" with its time and the steps (`leg.text`, at most 12, the first white, the
+  rest gold), worded as CloudeMap_ShortestPath's goal pin.
+- **Told apart from Shortest Path's own journey** (Andy, 2026-11-29): FlowUp's way is tinted blue
+  (walks `WAY` 0.1, 0.45, 1; the other legs' colours mixed 35 % towards `BLUE`), areas keep FlowUp's
+  cyan. **Side by side where it is the same:** `JourneyNow` reads Shortest Path's `Journey()` legs
+  (kind and both ends, placed with plain `ToCanvas` as CloudeMap_ShortestPath places them) and the
+  walk under way along `Guidance().waypoints`. A part of our route is the journey's leg when the
+  kind matches and both ends lie within `MATCH` (1.5 canvas units), or, for our first walk against
+  the journey's first leg, the far end alone (both start where the hero was): the whole part is
+  moved. Otherwise a walk's points within `SHARED` (3 px) of the walk under way, running the same
+  way, are moved. Moved means to the right of our own direction by both lines' width, so they
+  touch: 9 px for dots (two 9 px rims), `TOUCH` 5 px for lines (two 5 px outlines). The journey
+  is read on each `Shapes` and on Shortest Path's public `Subscribe` callback.
 - **Cities drawn bigger (Ironforge):** CloudeMap draws a city with its own map enlarged on top of
   its zone and places the hero there, while Shortest Path names a walk's points on the zone (Dun
   Morogh). `Deepest` moves each walk point, and each target (`Where`, cached on the spot), onto
@@ -135,7 +170,9 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
   It fakes FlowUp's minimap pins and checks targets, dedupe, done targets, icon, tooltips, the hero
   line following, re-reads, another continent, FlowUp's pin option off, `/way` right-click, Shortest Path's walks (answer,
   progress, off the way, combat, toggle off, not installed), a point in a city, the `"player"` start (2.13, unavailable,
-  2.11), zoom, the three toggles and status.
+  2.11), PlanRoute (2.15: parts, leg colours, asking again when carried off, beside a shared
+  journey by leg and by the walk under way, dots moved 9 px and lines 5 px, blue dots, later legs
+  receding, the route in the tooltip), zoom, the three toggles and status.
 
 ## Open items
 

@@ -370,7 +370,7 @@ end
 
 -- the plugin --------------------------------------------------------------------------
 PNS = {}
-for _, n in ipairs({ "FlowUp.lua" }) do local f = assert(loadfile(os.getenv("PLUGIN_DIR") .. "/" .. n)); f("CloudeMap_FlowUp", PNS) end
+for _, n in ipairs({ "Transit.lua", "Lanes.lua", "Paths.lua", "FlowUp.lua" }) do local f = assert(loadfile(os.getenv("PLUGIN_DIR") .. "/" .. n)); f("CloudeMap_FlowUp", PNS) end
 Fire("PLAYER_LOGIN")
 local view
 for _, f in ipairs(allFramesList) do if f.scripts.OnUpdate and f.scripts.OnMouseWheel then view = f end end
@@ -531,6 +531,122 @@ do
     Fire("QUEST_LOG_UPDATE"); RunLaters(); RunWalks()
     print(("2.11 hero walk from: %s"):format(walkFrom[1] or "-"))
     ShortestPathForever.API.minor = 13
+end
+
+-- API 2.15: PlanRoute, the route a journey would take (walk, flight, teleport, walk), no journey started
+do
+    local planCalls, planQ = {}, {}
+    local api = ShortestPathForever.API
+    api.minor = 15
+    api.PlanRoute = function(owner, from, to, cb)
+        planCalls[#planCalls + 1] = owner .. ":" .. (from == "player" and "player" or "place")
+        planQ[#planQ + 1] = function()
+            cb({ seconds = 378, navVersion = "1.50.4", legs = {
+                { mode = "walk", text = "Walk to the flight master", seconds = 40,
+                  from = { map = 1501, x = 0.5, y = 0.5 }, to = { map = 1501, x = 0.52, y = 0.48 },
+                  waypoints = { { map = 1501, x = 0.5, y = 0.5 }, { map = 1501, x = 0.51, y = 0.495 }, { map = 1501, x = 0.52, y = 0.48 } } },
+                { mode = "flight", text = "Fly to the camp", seconds = 104,
+                  from = { map = 1501, x = 0.52, y = 0.48 }, to = { map = 1503, x = 0.3, y = 0.3 } },
+                { mode = "teleport", text = "Cast a teleport", seconds = 14,
+                  from = { map = 1503, x = 0.3, y = 0.3 }, to = { map = 1503, x = 0.6, y = 0.6 } },
+                { mode = "walk", text = "Walk to the target", seconds = 200,
+                  from = { map = 1503, x = 0.6, y = 0.6 }, to = { map = to.map, x = to.x, y = to.y } },   -- no bends: straight
+            } })
+        end
+        return function() end
+    end
+    pu, pv = 0.5, 0.5; frames(2)
+    walkCalls = {}; PNS.state.walks.walk = nil; PNS.state.walks.askedAt = -1e9; PNS.state.walks.failKey = nil
+    Fire("QUEST_LOG_UPDATE"); RunLaters()
+    for _, f in ipairs(planQ) do f() end; planQ = {}
+    local w = PNS.state.walks.walk
+    local hops, cols = 0, {}
+    for _, q in ipairs(PNS.state.polys) do if q.color then hops = hops + 1; cols[#cols + 1] = table.concat(q.color, "/") end end
+    print(("2.15 route: asked %s, walk asks for the hero %d, parts %d, legs in their colour %d (%s), hero line points %d"):format(
+        table.concat(planCalls, ","), (function() local n = 0 for _, o in ipairs(walkCalls) do if o == "CloudeMap_FlowUp" then n = n + 1 end end return n end)(),
+        w and #w.parts or 0, hops, table.concat(cols, " "), PNS.state.heroPoly and #PNS.state.heroPoly / 2 or 0))
+    print("STATUS " .. PNS.Status():match("way: .-, %d+ legs"))
+    local before = 0 for _, l in ipairs(allLines or {}) do if rawget(l, "shown") then before = before + 1 end end
+    print("lines drawn with the route: " .. before)
+    -- Shortest Path's own journey along the same walk: ours moves beside it, touching
+    local function Shown()
+        local t = {}
+        for _, l in ipairs(allLines or {}) do
+            if rawget(l, "shown") and rawget(l, "sp0") and l.ct and l.ct[4] > 0 and l.ct[1] + l.ct[2] + l.ct[3] > 0 then t[#t + 1] = l end
+        end
+        return t
+    end
+    local function Dots()
+        local t = {}
+        for _, d in ipairs(PNS.state.dots or {}) do
+            if rawget(d.c, "shown") and d.c.points[1] then t[#t + 1] = { d.c.points[1][4], d.c.points[1][5], d.c.vc } end
+        end
+        return t
+    end
+    local before, beforeL = Dots(), {}
+    for _, l in ipairs(Shown()) do beforeL[#beforeL + 1] = { l.sp0[1], l.sp0[2] } end
+    api.Journey = function() return { legs = {
+        { mode = "walk", from = { map = 1501, x = 0.5, y = 0.5 }, to = { map = 1501, x = 0.52, y = 0.48 } },
+        { mode = "flight", from = { map = 1501, x = 0.52, y = 0.48 }, to = { map = 1503, x = 0.3, y = 0.3 } } },
+        goal = { map = 1503, x = 0.3, y = 0.3, title = "x" } } end
+    api.Guidance = function() return { index = 1, waypoints = { { map = 1501, x = 0.5, y = 0.5 }, { map = 1501, x = 0.51, y = 0.495 }, { map = 1501, x = 0.52, y = 0.48 } } } end
+    PNS.Read()
+    -- the walk's dots move by the dots' rims (9 px), the flight's line by the lines' outlines (5 px)
+    local moved9, firstWalk = 0, 0
+    local after = Dots()
+    for i, d in ipairs(after) do
+        local b = before[i]
+        if b then
+            local dist = math.sqrt((d[1] - b[1]) ^ 2 + (d[2] - b[2]) ^ 2)
+            if dist > 7.5 and dist < 10.5 then moved9 = moved9 + 1 end
+        end
+    end
+    local moved5 = 0
+    for i, l in ipairs(Shown()) do
+        local b = beforeL[i]
+        if b then
+            local dist = math.sqrt((l.sp0[1] - b[1]) ^ 2 + (l.sp0[2] - b[2]) ^ 2)
+            if dist > 4.9 and dist < 5.1 then moved5 = moved5 + 1 end
+        end
+    end
+    local heroDots = 0
+    do local hp = PNS.state.heroPoly
+       local len = 0
+       for i = 3, #hp - 1, 2 do len = len + math.sqrt((hp[i] - hp[i - 2]) ^ 2 + (hp[i + 1] - hp[i - 1]) ^ 2) end
+       heroDots = math.floor(len * (PNS.state.scale or 1) / 11) + 1 end
+    print(("walks as dots: %d dots (before %d); beside the journey: %d dots moved about 9 px (the shared walk has about %d), %d line pieces moved 5 px (the shared flight)"):format(#after, #before, moved9, heroDots, moved5))
+    local blue = 0
+    for _, d in ipairs(after) do if math.abs(d[3][1] - 0.1) < 0.01 and math.abs(d[3][2] - 0.45) < 0.01 then blue = blue + 1 end end
+    print(("dots in FlowUp's blue: %d, later legs receding: %s"):format(blue, tostring((function()
+        for _, q in ipairs(PNS.state.polys) do if q.part and q.a < 1 then return true end end return false end)())))
+    -- the route's steps under FlowUp's tooltip
+    local keepTT = GameTooltip
+    local rec = { lines = {} }
+    GameTooltip = setmetatable(rec, { __index = function(_, k)
+        if k == "SetOwner" then return function(self, o) self.owner = o end end
+        if k == "GetOwner" then return function(self) return self.owner end end
+        if k == "IsShown" then return function() return true end end
+        if k == "AddLine" then return function(self, t) self.lines[#self.lines + 1] = t end end
+        if k == "AddDoubleLine" then return function(self, a, b) self.lines[#self.lines + 1] = a .. " / " .. b end end
+        return function() end
+    end })
+    local tp
+    for _, pin in ipairs(C.pins) do if PNS.state.walks.walk and PNS.state.walks.walk.key == pin.spot.m .. ":" .. pin.spot.x .. ":" .. pin.spot.y then tp = pin end end
+    tp = tp or C.pins[1]
+    tp.onEnter(view, tp); tp.onLeave(view, tp)
+    local added = rec.lines
+    GameTooltip = keepTT
+    print("tooltip route lines: " .. table.concat(added, " | "))
+    api.Journey, api.Guidance = nil, nil
+    PNS.Read()
+    -- carried away (a flight): far off the first walk, so the route is asked for again
+    planCalls = {}
+    pu, pv = 0.5, 0.7; frames(2); PNS.state.walks.askedAt = -1e9; Ticks(3)
+    print("after being carried off the route, asks: " .. table.concat(planCalls, ","))
+    for _, f in ipairs(planQ) do f() end; planQ = {}
+    api.PlanRoute, api.minor = nil, 13
+    pu, pv = 0.5, 0.5; frames(2)
+    PNS.state.walks.walk = nil; PNS.state.walks.askedAt = -1e9; Fire("QUEST_LOG_UPDATE"); RunLaters(); RunWalks()
 end
 
 -- a walk point inside a city CloudeMap draws bigger goes onto the city's own map (Ironforge in Dun Morogh)

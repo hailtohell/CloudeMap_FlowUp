@@ -18,7 +18,13 @@ local MEDIA = "Interface\\AddOns\\FlowUp\\Media\\"        -- (its GPL textures: 
 local GFX = "Interface\\AddOns\\CloudeMap_FlowUp\\Gfx\\"
 local OWN_PIN = GFX .. "Pin_C"          -- a plain target ("o"), when FlowUp's pin tells nothing more
 -- FlowUp's logo is All Rights Reserved and "may only be shown as part of FlowUp": never shown here
-local ACCENT = { 0, 0.69, 0.81 }        -- FlowUp's default accent
+local ACCENT = { 0, 0.69, 0.81 }        -- FlowUp's default accent (its areas)
+local WAY = { 0.1, 0.45, 1 }            -- FlowUp's way: bluer, told from Shortest Path's own journey (gold by default)
+local BLUE, TINT = { 0.1, 0.35, 1 }, 0.35   -- the way's other legs: Shortest Path's colour for each, this much bluer
+local TOUCH = 5                         -- screen pixels between our line and the journey's where they are the same:
+                                        -- both are 2.5 wide with 5-pixel outlines, so the outlines touch (dots: their 9-pixel rims)
+local SHARED = 3                        -- screen pixels: this close to the journey's walk under way, running the same way, is shared
+local MATCH = 1.5                       -- canvas units: a leg of ours ending this near a journey leg's ends is that leg
 local MIN_PIN = 16
 local SEGS = 48                         -- segments of an area's outline
 local AREA_A, RING_A = 0.13, 0.8
@@ -181,6 +187,27 @@ local function SourceFor(spot)
     end
     return any
 end
+-- Below FlowUp's own tooltip, the route to this target when there is one, worded as
+-- CloudeMap_ShortestPath words a journey's goal: "Route" and its time, then the steps (the
+-- first in white)
+local function RouteTip(tt, spot)
+    local w = st.walks and st.walks.walk
+    if not (w and w.planned and w.key == spot.m .. ":" .. spot.x .. ":" .. spot.y) then return end
+    local steps = {}
+    for _, part in ipairs(w.parts) do
+        if part.text and #steps < 12 then steps[#steps + 1] = part.text end
+    end
+    if #steps == 0 then return end
+    local secs = w.seconds
+    local left = secs and (SecondsToTime and SecondsToTime(secs) or (floor(secs) .. " s")) or nil
+    tt:AddLine(" ")
+    if left then tt:AddDoubleLine("Route", left, 1, 1, 1, 1, 1, 1) else tt:AddLine("Route", 1, 1, 1) end
+    for i, text in ipairs(steps) do
+        if i == 1 then tt:AddLine(text, 1, 1, 1, true) else tt:AddLine(text, 1, 0.82, 0, true) end
+    end
+    tt:Show()
+end
+
 local function Enter(btn, pin)
     local tt = GameTooltip
     if not tt then return end
@@ -194,6 +221,7 @@ local function Enter(btn, pin)
                 tt:ClearAllPoints()
                 tt:SetPoint("BOTTOMLEFT", btn, "TOPRIGHT", 2, 2)
             end)
+            pcall(RouteTip, tt, pin.spot)
         end
         return
     end
@@ -203,6 +231,7 @@ local function Enter(btn, pin)
     local text = not Secret(s.plain) and type(s.plain) == "string" and s.plain or "Guide target"
     tt:AddLine(text, 1, 1, 1, true)
     tt:Show()
+    pcall(RouteTip, tt, pin.spot)
 end
 local function Leave()
     local f = st.entered
@@ -337,36 +366,135 @@ local function Canvas(path)
 end
 
 local Refresh               -- (after a walk comes back: shapes and drawing again)
--- the hero's walk to the nearest target
+-- The journey Shortest Path is guiding (whoever owns it), placed as CloudeMap_ShortestPath places
+-- it (plain ToCanvas): each leg's kind and ends, to find ours that are the same leg, and the walk
+-- under way along Guidance's bends, to find where our walk runs along it. Read, never changed.
+local function JourneyNow()
+    local api = SPF()
+    if not (api and type(api.Journey) == "function") then return nil end
+    local okJ, j = pcall(api.Journey)
+    if not (okJ and type(j) == "table" and type(j.legs) == "table") then return nil end
+    local M = Map()
+    local out = { legs = {} }
+    local function XY(pl)
+        if type(pl) == "table" and Num(pl.map) and Num(pl.x) and Num(pl.y) then return M.ToCanvas(pl.map, pl.x, pl.y) end
+    end
+    for i, leg in ipairs(j.legs) do
+        if type(leg) == "table" then
+            local fx, fy = XY(leg.from)
+            local tx, ty = XY(leg.to)
+            if fx and tx then out.legs[#out.legs + 1] = { mode = leg.mode, fx = fx, fy = fy, tx = tx, ty = ty, first = i == 1 } end
+        end
+    end
+    local first = j.legs[1]
+    if type(first) == "table" and first.mode == "walk" and type(api.Guidance) == "function" then
+        local okG, g = pcall(api.Guidance)
+        local w = okG and type(g) == "table" and type(g.waypoints) == "table" and g.waypoints
+        if w and #w > 0 then
+            local line = {}
+            for k = math.max(1, (tonumber(g.index) or 1) - 1), #w do
+                local x, y = XY(w[k])
+                if x then line[#line + 1] = x; line[#line + 1] = y end
+            end
+            if #line >= 4 then out.guide = line end
+        end
+    end
+    return out
+end
+
+-- A planned route's place on the canvas (cities drawn bigger: see Deepest)
+local function PlaceXY(pl)
+    if type(pl) ~= "table" or not (Num(pl.map) and Num(pl.x) and Num(pl.y)) then return end
+    return Map().ToCanvas(Deepest(pl.map, pl.x, pl.y))
+end
+
+-- A PlanRoute answer as parts to draw, as CloudeMap_ShortestPath draws a journey: a walk as
+-- breadcrumb dots along its bends, a flight along its flight paths, a boat or zeppelin along the
+-- ship's path (Paths.lua), every other leg straight; each in Shortest Path's colour for its kind,
+-- tinted blue.
+-- (tinted towards blue, as all of FlowUp's way is, to tell it from Shortest Path's own journey)
+local LEG_COLOR = {
+    flight = { 0.2, 1, 0.35 }, boat = { 0, 0.75, 1 }, zeppelin = { 1, 0.35, 0.1 },
+    lift = { 1, 0.5, 0.25 }, tram = { 1, 0.5, 0.25 },                       -- ORANGE_FONT_COLOR
+    portal = { 0.85, 0.35, 1 }, passage = { 0.85, 0.35, 1 }, teleport = { 0.85, 0.35, 1 },
+}
+for _, c in pairs(LEG_COLOR) do
+    for i = 1, 3 do c[i] = c[i] * (1 - TINT) + BLUE[i] * TINT end
+end
+local function Parts(route)
+    if type(route) ~= "table" or type(route.legs) ~= "table" then return end
+    local M = Map()
+    local parts = {}
+    for _, leg in ipairs(route.legs) do
+        if type(leg) == "table" then
+            local part = { mode = leg.mode, text = type(leg.text) == "string" and leg.text or nil,
+                seconds = Num(leg.seconds), polys = {} }
+            -- its ends as CloudeMap_ShortestPath places a journey's, to match the journey's legs
+            if type(leg.from) == "table" and type(leg.to) == "table" and Num(leg.from.map) and Num(leg.to.map) then
+                part.fx, part.fy = M.ToCanvas(leg.from.map, leg.from.x, leg.from.y)
+                part.tx, part.ty = M.ToCanvas(leg.to.map, leg.to.x, leg.to.y)
+            end
+            local straight
+            local ax, ay = PlaceXY(leg.from)
+            local bx, by = PlaceXY(leg.to)
+            if ax and bx then straight = { ax, ay, bx, by } end
+            if leg.mode == "walk" then
+                part.dots = true
+                part.polys[1] = Canvas({ waypoints = leg.waypoints }) or straight
+            else
+                part.color = LEG_COLOR[leg.mode] or WAY
+                local ship = ns.ShipPath and ns.ShipPath(leg)
+                if ship then
+                    part.polys = ship
+                else
+                    part.polys[1] = ns.FlightPath and ns.FlightPath(leg) or straight
+                end
+            end
+            parts[#parts + 1] = part
+        end
+    end
+    if #parts > 0 then return parts, Num(route.seconds) end
+end
+
+-- The way from the hero to the nearest target. From Shortest Path 1.50.3 (API 2.15), the route a
+-- journey would take (PlanRoute: hearthstone, teleports, flights, boats and walks, with places
+-- and bends; our request, its #1445), without starting one. Before that, a walk (WalkPath), from
+-- "player" from 1.49.0 (API 2.13: the player's floor, our #1409) or from the map position.
 local function AskWalk(sp)
     local api = SPF()
     if not api then W.reason = "Shortest Path Forever is not loaded"; return end
     local key = Key(sp)
     if W.pending == key or Now() - W.askedAt < ASK_GAP then return end
     if W.failKey == key and Now() - (W.failAt or 0) < RETRY then return end
-    -- From Shortest Path 1.49.0 (API 2.13) the walk can start at "player": on the floor the player is
-    -- on, as a journey does (inside Ironforge, out through the gates; our report, its #1409). Before,
-    -- or where it has no live place for the player, from the player's map position.
-    local live = api.version == 2 and (tonumber(api.minor) or 0) >= 13
+    local minor = api.version == 2 and (tonumber(api.minor) or 0) or 0
+    local plan = minor >= 15 and type(api.PlanRoute) == "function"
+    local live = minor >= 13
     local from = live and "player" or HerePlace()
     if not from then return end
     W.askedAt, W.pending = Now(), key
-    local function Done(path, reason)
+    local function Done(answer, reason)
         if W.pending ~= key then return end
         W.pending = nil
-        local pts = Canvas(path)
-        if pts then
-            W.walk, W.reason = { key = key, pts = pts, prog = 1 }, nil
+        local parts, seconds
+        if plan then
+            parts, seconds = Parts(answer)
+        else
+            local pts = Canvas(answer)
+            if pts then parts = { { mode = "walk", polys = { pts }, dots = true } } end
+        end
+        if parts then
+            W.walk, W.reason = { key = key, parts = parts, seconds = seconds, prog = 1, planned = plan }, nil
         else
             W.reason, W.failKey, W.failAt = tostring(reason or "no path"), key, Now()
             if W.walk and W.walk.key ~= key then W.walk = nil end
         end
         if Refresh then Refresh() end
     end
-    local ok, cancel, why = pcall(api.WalkPath, OWNER, from, Place(sp), Done)
+    local ask = plan and api.PlanRoute or api.WalkPath
+    local ok, cancel, why = pcall(ask, OWNER, from, Place(sp), Done)
     if live and ok and not cancel and why == "unavailable" then
         local here = HerePlace()
-        if here then from = here; ok, cancel, why = pcall(api.WalkPath, OWNER, here, Place(sp), Done) end
+        if here then from = here; ok, cancel, why = pcall(ask, OWNER, here, Place(sp), Done) end
     end
     W.from = from == "player" and "your floor" or "your map position"
     if not (ok and cancel) then
@@ -413,6 +541,7 @@ end
 
 local function Shapes()
     st.polys, st.areas, st.heroPoly = {}, {}, nil
+    st.journey = On(CAT_PATH) and JourneyNow() or nil
     local M = Map()
     if not M then return end
     local pts = {}
@@ -454,33 +583,68 @@ local function Shapes()
     end
     local first = order[1]
     local there = ContinentOf(first[3].m)
+    local same = not here or not there or here == there
+    local w = W.walk
+    if w and w.key ~= Key(first[3]) then w = nil end
     st.wantWalk = nil
-    if hx and not InInstance() and (not here or not there or here == there) then
-        local p = Poly(1, 2.5)
-        p.hero = true
-        p[1], p[2] = hx, hy
-        local w = W.walk
-        if w and w.key == Key(first[3]) then
-            -- on from the walk point nearest the hero, a little way ahead of where it was
-            local pts, best, bd = w.pts, w.prog, nil
-            for j = w.prog, math.min(#pts / 2, w.prog + AHEAD) do
-                local d = (pts[2 * j - 1] - hx) ^ 2 + (pts[2 * j] - hy) ^ 2
-                if not bd or d < bd then best, bd = j, d end
+    if hx and not InInstance() and (same or w or (SPF() and (tonumber(SPF().minor) or 0) >= 15)) then
+        if w then
+            -- the first part from where the hero is: a walk on from its point nearest the hero (a
+            -- little way ahead of where it was); the hero that has left it (or has been carried on
+            -- by a flight or teleport) asks for the route again. Later parts recede, as on
+            -- Shortest Path's map.
+            local lead = w.parts[1]
+            local pts = lead.polys[1]
+            if lead.mode == "walk" and pts then
+                local p = Poly(1, 2.5)
+                p.hero, p.dots, p.part = true, lead.dots, lead
+                p[1], p[2] = hx, hy
+                local best, bd = w.prog, nil
+                for j = w.prog, math.min(#pts / 2, w.prog + AHEAD) do
+                    local d = (pts[2 * j - 1] - hx) ^ 2 + (pts[2 * j] - hy) ^ 2
+                    if not bd or d < bd then best, bd = j, d end
+                end
+                w.prog, w.off = best, bd and sqrt(bd) or 0
+                for j = best, #pts / 2 do p[#p + 1] = pts[2 * j - 1]; p[#p + 1] = pts[2 * j] end
+                st.heroPoly = p
+            else
+                -- a teleport cast here, a flight from here: from where it starts
+                w.off = pts and sqrt((pts[1] - hx) ^ 2 + (pts[2] - hy) ^ 2) or 0
+                local p = Poly(1, 2.5)
+                p.hero = true
+                p[1], p[2] = hx, hy
+                st.heroPoly = p
+                for _, q0 in ipairs(lead.polys) do
+                    local q = Poly(1, 2.5)
+                    q.color, q.part = lead.color, lead
+                    for i = 1, #q0 do q[i] = q0[i] end
+                end
             end
-            w.prog, w.off = best, bd and sqrt(bd) or 0
-            for j = best, #pts / 2 do p[#p + 1] = pts[2 * j - 1]; p[#p + 1] = pts[2 * j] end
             if w.off > OFF then st.wantWalk = first[3] end
+            for k = 2, #w.parts do
+                local part = w.parts[k]
+                for _, q0 in ipairs(part.polys) do
+                    local q = Poly(LATER_A, 2.5)
+                    q.color, q.dots, q.part = part.color, part.dots, part
+                    for i = 1, #q0 do q[i] = q0[i] end
+                end
+            end
         else
-            p[3], p[4] = first[1], first[2]
             st.wantWalk = first[3]
+            if same then
+                local p = Poly(1, 2.5)
+                p.hero = true
+                p[1], p[2], p[3], p[4] = hx, hy, first[1], first[2]
+                st.heroPoly = p
+            end
         end
-        st.heroPoly = p
     end
     for k = 2, math.min(#order, MAX_LEGS + 1) do
         local a, b = order[k - 1], order[k]
         local p = Poly(LATER_A, 2)
         local leg = Leg(a[3], b[3])
         if leg then
+            p.dots = true                   -- (a walk: breadcrumbs, as the route's walks)
             for i = 1, #leg do p[i] = leg[i] end
         else
             p[1], p[2], p[3], p[4] = a[1], a[2], b[1], b[2]
@@ -522,6 +686,23 @@ local function Disc(i)
     return d
 end
 
+-- walks are round breadcrumbs, as on Shortest Path's own map and CloudeMap_ShortestPath's: a
+-- coloured dot over a slightly larger dark one (Shortest Path's media\Dot, from its own folder)
+local DOT = "Interface\\AddOns\\ShortestPathForever\\media\\Dot"
+local DOT_SIZE, DOT_RIM, DOT_GAP = 6, 9, 11     -- screen pixels: dot, its dark rim, centre to centre
+local MAX_DOTS = 1200
+local function Dot(i)
+    st.dots = st.dots or {}
+    local d = st.dots[i]
+    if not d then
+        d = { o = st.frame:CreateTexture(nil, "ARTWORK", nil, 1), c = st.frame:CreateTexture(nil, "ARTWORK", nil, 2) }
+        d.o:SetTexture(DOT); d.o:SetSize(DOT_RIM, DOT_RIM)
+        d.c:SetTexture(DOT); d.c:SetSize(DOT_SIZE, DOT_SIZE)
+        st.dots[i] = d
+    end
+    return d
+end
+
 local Tick
 local function Frame(view, level)
     if st.frame then return st.frame end
@@ -534,15 +715,30 @@ local function Frame(view, level)
     return f
 end
 
+local function Near(ax, ay, bx, by) return (ax - bx) ^ 2 + (ay - by) ^ 2 <= MATCH * MATCH end
+-- whether one of our route's parts is a leg of the journey too: the same kind, from and to the
+-- same places (the walk under way: to the same place, as both start where the hero was)
+local function SameLeg(part, journey)
+    if not (part and part.fx and part.tx and journey) then return false end
+    for _, leg in ipairs(journey.legs) do
+        if leg.mode == part.mode and Near(part.tx, part.ty, leg.tx, leg.ty)
+            and (Near(part.fx, part.fy, leg.fx, leg.fy) or (leg.first and part == (W.walk and W.walk.parts[1]))) then
+            return true
+        end
+    end
+    return false
+end
+
 local function Draw()
     local M = Map()
     if not M then return end
     local view, layer, sc, level = M.View()
     if not view then return end
     Frame(view, level)
-    local used, nd = 0, 0
+    local used, nd, dots = 0, 0, 0
     local areasOn, pathOn = On(CAT_AREA), On(CAT_PATH)
     local r, g, b = ACCENT[1], ACCENT[2], ACCENT[3]
+    local canDot = SPF() ~= nil                     -- (the dot texture is Shortest Path's)
     if areasOn then
         for _, a in ipairs(st.areas or {}) do
             nd = nd + 1
@@ -554,31 +750,126 @@ local function Draw()
             d:Show()
         end
     end
+    -- the journey's walk under way in screen pixels, by cells, for finding where ours runs along it
+    local journey = pathOn and st.journey or nil
+    local cells, CELL = nil, 16
+    if journey and journey.guide then
+        cells = {}
+        local line = journey.guide
+        for i = 1, #line - 3, 2 do
+            local ax, ay, bx, by = line[i] * sc, -line[i + 1] * sc, line[i + 2] * sc, -line[i + 3] * sc
+            local len = sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+            local seg = { ax, ay, bx, by, len }
+            local steps = math.min(4000, floor(len / CELL) + 1)
+            local seen = {}
+            for k = 0, steps do
+                local t = steps > 0 and k / steps or 0
+                local key = floor((ax + (bx - ax) * t) / CELL) .. ":" .. floor((ay + (by - ay) * t) / CELL)
+                if not seen[key] then
+                    seen[key] = true
+                    local c = cells[key]
+                    if not c then c = {}; cells[key] = c end
+                    c[#c + 1] = seg
+                end
+            end
+        end
+    end
+    local function OnGuide(x, y, dx, dy)
+        local cx, cy = floor(x / CELL), floor(y / CELL)
+        for i = -1, 1 do
+            for j = -1, 1 do
+                local c = cells[(cx + i) .. ":" .. (cy + j)]
+                if c then
+                    for _, seg in ipairs(c) do
+                        local ax, ay, bx, by, len = seg[1], seg[2], seg[3], seg[4], seg[5]
+                        if len > 0 then
+                            local ux, uy = (bx - ax) / len, (by - ay) / len
+                            local t = math.max(0, math.min(len, (x - ax) * ux + (y - ay) * uy))
+                            local px, py = ax + ux * t - x, ay + uy * t - y
+                            if px * px + py * py <= SHARED * SHARED and math.abs(dx * ux + dy * uy) > 0.7 then return true end
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end
     for _, p in ipairs(st.polys) do
         local w = p.w
         if (p.area and areasOn) or (not p.area and pathOn) then
-            -- a walk has many points: a segment at least every STEP screen pixels (and the last)
+            -- a line has many points: one at least every STEP screen pixels (and the last)
+            local xs, ys = { p[1] * sc }, { -p[2] * sc }
             local n = #p
-            local ax, ay = p[1] * sc, -p[2] * sc
             for i = 3, n - 1, 2 do
                 local bx, by = p[i] * sc, -p[i + 1] * sc
-                if (i + 1 == n or (bx - ax) ^ 2 + (by - ay) ^ 2 >= STEP * STEP) and used < MAX_LINES then
+                if i + 1 == n or (bx - xs[#xs]) ^ 2 + (by - ys[#ys]) ^ 2 >= STEP * STEP then
+                    xs[#xs + 1], ys[#ys + 1] = bx, by
+                end
+            end
+            local asDots = p.dots and canDot
+            -- beside the journey where it is the same: by the width of both (two dots' rims, or two
+            -- lines' outlines), to the right of our way, so they touch
+            if journey and not p.area and #xs > 1 then
+                local whole = SameLeg(p.part, journey)
+                local touch = asDots and DOT_RIM or TOUCH
+                local ox, oy = {}, {}
+                for k = 1, #xs do
+                    local k0, k1 = math.max(1, k - 1), math.min(#xs, k + 1)
+                    local dx, dy = xs[k1] - xs[k0], ys[k1] - ys[k0]
+                    local d = sqrt(dx * dx + dy * dy)
+                    if d > 0 and (whole or (cells and p.dots and OnGuide(xs[k], ys[k], dx / d, dy / d))) then
+                        ox[k], oy[k] = -dy / d * touch, dx / d * touch
+                    end
+                end
+                for k = 1, #xs do
+                    if ox[k] then xs[k], ys[k] = xs[k] + ox[k], ys[k] + oy[k] end
+                end
+            end
+            local c = p.color or (p.area and ACCENT) or WAY
+            if asDots then
+                -- breadcrumbs from the start, one every DOT_GAP pixels (wider on a walk too long for MAX_DOTS)
+                local total = 0
+                for k = 2, #xs do total = total + sqrt((xs[k] - xs[k - 1]) ^ 2 + (ys[k] - ys[k - 1]) ^ 2) end
+                local gap = math.max(DOT_GAP, total / math.max(1, MAX_DOTS - dots))
+                local carry = 0
+                for k = 2, #xs do
+                    local ax, ay, bx, by = xs[k - 1], ys[k - 1], xs[k], ys[k]
+                    local len = sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+                    local at = carry
+                    while at <= len and dots < MAX_DOTS do
+                        local t = len > 0 and at / len or 0
+                        dots = dots + 1
+                        local d = Dot(dots)
+                        local x, y = ax + (bx - ax) * t, ay + (by - ay) * t
+                        d.o:ClearAllPoints(); d.o:SetPoint("CENTER", layer, "TOPLEFT", x, y)
+                        d.c:ClearAllPoints(); d.c:SetPoint("CENTER", layer, "TOPLEFT", x, y)
+                        d.o:SetVertexColor(0, 0, 0, 0.7 * p.a)
+                        d.c:SetVertexColor(c[1], c[2], c[3], p.a)
+                        d.o:Show(); d.c:Show()
+                        at = at + gap
+                    end
+                    carry = at - len
+                end
+            else
+                for k = 2, #xs do
+                    if used >= MAX_LINES then break end
                     used = used + 1
                     local l = Line(used)
+                    local ax, ay, bx, by = xs[k - 1], ys[k - 1], xs[k], ys[k]
                     l.o:SetThickness(w * 2); l.c:SetThickness(w)
                     l.o:SetStartPoint("TOPLEFT", layer, ax, ay); l.o:SetEndPoint("TOPLEFT", layer, bx, by)
                     l.c:SetStartPoint("TOPLEFT", layer, ax, ay); l.c:SetEndPoint("TOPLEFT", layer, bx, by)
                     l.o:SetColorTexture(0, 0, 0, 0.7 * p.a)
-                    l.c:SetColorTexture(r, g, b, p.a)
+                    l.c:SetColorTexture(c[1], c[2], c[3], p.a)
                     l.o:Show(); l.c:Show()
-                    ax, ay = bx, by
                 end
             end
         end
     end
     for i = used + 1, st.shown do st.lines[i].o:Hide(); st.lines[i].c:Hide() end
+    for i = dots + 1, st.dotsShown or 0 do st.dots[i].o:Hide(); st.dots[i].c:Hide() end
     for i = nd + 1, st.nDisc do st.discs[i]:Hide() end
-    st.shown, st.nDisc, st.scale = used, nd, sc
+    st.shown, st.dotsShown, st.nDisc, st.scale = used, dots, nd, sc
 end
 
 ---------------------------------------------------------------------------
@@ -700,8 +991,12 @@ local function Status()
     for _, f in ipairs(AllPins()) do if Shown(f) then n = n + 1 end end
     local walk
     if not SPF() then walk = "straight (Shortest Path Forever is not loaded)"
-    elseif W.walk then walk = ("Shortest Path's walk from %s, %d points%s"):format(W.from or "you", #W.walk.pts / 2,
-        W.pending and ", asking again" or "")
+    elseif W.walk then
+        local modes = {}
+        for _, part in ipairs(W.walk.parts) do modes[#modes + 1] = tostring(part.mode) end
+        local t = W.walk.seconds and (" %d:%02d"):format(floor(W.walk.seconds / 60), floor(W.walk.seconds % 60)) or ""
+        walk = ("Shortest Path's %s from %s: %s%s%s"):format(W.walk.planned and "route" or "walk", W.from or "you",
+            table.concat(modes, " > "), t, W.pending and ", asking again" or "")
     elseif W.pending then walk = "asking Shortest Path"
     else walk = "straight (" .. tostring(W.reason or "nothing asked yet") .. ")" end
     local legs = 0
@@ -720,6 +1015,13 @@ local function Hook()
     cm.RegisterCategory(CAT_PATH, { name = "FlowUp: way to the targets", addon = "FlowUp", order = 442, noCount = true })
     M.OnToggle(function(id) if id == CAT_AREA or id == CAT_PATH then Draw(); Ask() end end)
     M.Status(Status)
+    -- Shortest Path's journey changing (a public callback, read only): our way moves beside it again
+    local api = SPF()
+    if api and type(api.Subscribe) == "function" then
+        pcall(api.Subscribe, function()
+            if On(CAT_PATH) then st.journey = JourneyNow(); Draw() end
+        end)
+    end
     st.hooked = true
     Read()
 end

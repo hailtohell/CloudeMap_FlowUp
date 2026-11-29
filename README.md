@@ -4,7 +4,7 @@
 > by Anthropic), directed, tested and reviewed in game by a human. Expect the occasional rough
 > edge; use it at your own risk.
 
-A plugin for [CloudeMap](https://github.com/hailtohell/CloudeMap) that shows FlowUp Forever's
+A plugin for [CloudeMap](https://www.curseforge.com/wow/addons/cloudemap) that shows FlowUp Forever's
 guide targets on CloudeMap's map, with the way to them. Both addons are required.
 
 ## Features
@@ -14,13 +14,19 @@ guide targets on CloudeMap's map, with the way to them. Both addons are required
 - **FlowUp's tooltips:** hover a pin for FlowUp's own step tooltip.
 - **Areas:** a step that covers an area (kill or gather around a place) shows it as FlowUp does,
   a tinted disc with a ring.
-- **The way there:** a line from you to the nearest target that follows you as you move, then
-  fainter lines on through the other targets, nearest first. With
-  [Shortest Path Forever](https://github.com/cjber/shortest-path-forever) installed, the lines
-  follow its walking paths round hills, walls and water; without it (or in combat) they are
-  straight. This never touches a journey of Shortest Path's own, so both can be used at once.
-  Shortest Path 1.49.0 or later starts the walk on the floor you're on (out of Ironforge through
-  its gates, not over the mountain).
+- **The way there:** from you to the nearest target, following you as you move, then on through
+  the other targets, nearest first. With
+  [Shortest Path Forever](https://github.com/cjber/shortest-path-forever) installed (optional), it
+  is the route Shortest Path would take, drawn the way
+  [CloudeMap: Shortest Path](https://github.com/hailtohell/CloudeMap_ShortestPath) draws a journey:
+  walks as breadcrumb dots round hills, walls and water, flights along their flight paths, boats and
+  zeppelins along the ships' routes, teleports and portals straight, each in Shortest Path's colour
+  for it, and later legs fainter. Shortest Path 1.50.3 or later plans the whole way, with your
+  hearthstone, teleports, flights and boats; older versions give the walking path alone. The pin's
+  tooltip lists the route's steps and its time. It never starts or changes a journey of Shortest
+  Path's own, so both can be used at once: FlowUp's way is tinted blue, and where it is the same as
+  your journey it is drawn right beside it, touching. Without Shortest Path (or in combat) the way
+  is a straight line.
 - **`/way` waypoints:** a waypoint set with FlowUp's `/way` or `/fway` shows as a target too.
   Right-click it on CloudeMap to remove it.
 - On every map and at every zoom. CloudeMap's Pins list, under Other addons → FlowUp, has a toggle
@@ -43,10 +49,11 @@ Written against FlowUp 1.2.19, checked with 1.2.23.
 
 ## Credits
 
-- The icon is half CloudeMap's own, half original art; nothing of FlowUp's art is used.
 - The pins are drawn from FlowUp's circle, ring and step icons (GPL-3.0-or-later) with Liberation
   Sans Bold (SIL OFL 1.1), and the area discs use FlowUp's `circle` texture from your FlowUp folder.
   FlowUp's logo is not used.
+- The transport and flight path data and the sea lanes are generated from Shortest Path Forever by
+  cjber (GPL-3.0-or-later), and the walk dots are Shortest Path's own texture, used from its folder.
 
 ## License
 
