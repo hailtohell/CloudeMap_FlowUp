@@ -145,12 +145,25 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
 - **Lines** are CloudeMap-style `CreateLine` pairs (long walks thinned to a segment every 4 screen
   pixels, at most 1500): dark outline plus FlowUp's default accent
   `0, 0.69, 0.81`, on the plugin's own frame at the pins' level, anchored to CloudeMap's pin layer.
-- **When it reads:** at login, on CloudeMap's `OnRedraw`, and 0.4 s after quest, zone, level and
-  entering-world events and leaving combat (one `C_Timer.After` at a time). The plugin's frame is a child of
-  CloudeMap's view, so its OnUpdate runs only while CloudeMap is shown: every 0.2 s it moves the
-  hero's end of the line (when the hero moved 2 screen pixels), and after a walk of about 30 yards
-  (2.5 canvas units, at most once a second) it reads FlowUp again, because FlowUp ticks some steps
-  by arriving somewhere, which no game event announces.
+- **When it reads and draws** (Andy, 2026-12-02: as light as CloudeMap_ShortestPath, which has no
+  timer of its own):
+  - FlowUp's pins are read at login, 0.4 s after quest, zone, level and entering-world events and
+    leaving combat (one `C_Timer.After` at a time), and after a walk of about 30 yards (2.5 canvas
+    units, at most once a second), because FlowUp ticks some steps by arriving somewhere.
+  - **Everything is built (`Shapes`) and placed (`Draw`) only when something changes:** FlowUp's
+    targets (`Read` rebuilds only when their signature changed), a route answer (`Refresh`), the
+    journey (Shortest Path's `Subscribe`: the only place `JourneyNow` is called, besides the hook
+    and the way's toggle), a zoom (`OnRedraw`), a toggle, and the hero having walked `CUT_STEP`
+    (10) points of the first walk, when the walked part is cut off.
+  - **Between, the hero is followed by one line** (`HeroLine`, two `SetPoint` calls): from the hero
+    to the walk point reached when the hero is more than `CONNECT` (0.8 canvas units, ~9 yards) off
+    the walk, to the start of a first flight or teleport, or to the target on a straight way.
+    `Tick` (the plugin's frame's OnUpdate, a child of CloudeMap's view, so it runs only while
+    CloudeMap is shown; every 0.2 s, acting when the hero moved 2 screen pixels) keeps the
+    progress (`Progress`: nearest of the next 40 walk points), asks for a new route when the hero
+    is more than 2 canvas units off, and moves that line.
+  - The mock measures it: 25 ticks walking along a 40-point route cost 2 rebuilds and ~12 frame
+    placement calls a tick (before: 25 rebuilds, ~124 a tick, and up to 1200 dots each).
 - **Toggles** (CloudeMap's Pins list, Other addons → FlowUp), each on its own: `flowup` the pins,
   `flowupareas` the areas (discs and rings), `flowuppath` the way (hero line and legs). The last two
   are categories with no pins (`noCount`), used only as switches; `OnToggle` redraws.

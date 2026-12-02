@@ -32,6 +32,8 @@ local LATER_A = 0.45                    -- the legs between the other targets re
 local STEP = 4                          -- screen pixels between the points of a drawn walk
 local MAX_LINES = 1500
 local HERO_EVERY = 0.2                  -- while CloudeMap is shown: how often the hero's end is checked
+local CUT_STEP = 10                     -- walk points the hero passes before the walked part is cut off (a rebuild)
+local CONNECT = 0.8                     -- canvas units (about 9 yards): further than this off the walk, a line joins the hero to it
 local MOVED = 2                         -- screen pixels the hero moves before the line follows
 local READ_MOVED = 2.5                  -- canvas units the hero walks (about 30 yards) before FlowUp is read again
 local READ_GAP = 1                      -- and never more often than this (seconds)
@@ -539,9 +541,19 @@ local function ForgetLegs()
     W.legs, W.legQ, W.legBusy = {}, {}, nil
 end
 
+-- how far along its first walk the hero is: the walk point nearest the hero, searched a little way
+-- ahead of the last one, and how far off it the hero is
+local function Progress(w, pts, hx, hy)
+    local best, bd = w.prog, nil
+    for j = w.prog, math.min(#pts / 2, w.prog + AHEAD) do
+        local d = (pts[2 * j - 1] - hx) ^ 2 + (pts[2 * j] - hy) ^ 2
+        if not bd or d < bd then best, bd = j, d end
+    end
+    w.prog, w.off = best, bd and sqrt(bd) or 0
+end
+
 local function Shapes()
-    st.polys, st.areas, st.heroPoly = {}, {}, nil
-    st.journey = On(CAT_PATH) and JourneyNow() or nil
+    st.polys, st.areas, st.heroPoly, st.lead = {}, {}, nil, nil
     local M = Map()
     if not M then return end
     local pts = {}
@@ -589,36 +601,30 @@ local function Shapes()
     st.wantWalk = nil
     if hx and not InInstance() and (same or w or (SPF() and (tonumber(SPF().minor) or 0) >= 15)) then
         if w then
-            -- the first part from where the hero is: a walk on from its point nearest the hero (a
-            -- little way ahead of where it was); the hero that has left it (or has been carried on
-            -- by a flight or teleport) asks for the route again. Later parts recede, as on
-            -- Shortest Path's map.
+            -- The route is built here once (and again when it changes, the map zooms, or the hero
+            -- has walked CUT_STEP of its points); between, Tick follows the hero with one line
+            -- (HeroLine) and keeps the progress. The first walk is drawn from where the hero is now
+            -- on; later parts recede, as on Shortest Path's map.
             local lead = w.parts[1]
             local pts = lead.polys[1]
             if lead.mode == "walk" and pts then
+                Progress(w, pts, hx, hy)
+                w.cut = w.prog
                 local p = Poly(1, 2.5)
-                p.hero, p.dots, p.part = true, lead.dots, lead
-                p[1], p[2] = hx, hy
-                local best, bd = w.prog, nil
-                for j = w.prog, math.min(#pts / 2, w.prog + AHEAD) do
-                    local d = (pts[2 * j - 1] - hx) ^ 2 + (pts[2 * j] - hy) ^ 2
-                    if not bd or d < bd then best, bd = j, d end
-                end
-                w.prog, w.off = best, bd and sqrt(bd) or 0
-                for j = best, #pts / 2 do p[#p + 1] = pts[2 * j - 1]; p[#p + 1] = pts[2 * j] end
+                p.dots, p.part = lead.dots, lead
+                for j = w.cut, #pts / 2 do p[#p + 1] = pts[2 * j - 1]; p[#p + 1] = pts[2 * j] end
+                if #p == 2 then p[3], p[4] = p[1], p[2] end
                 st.heroPoly = p
+                st.lead = { walk = pts, w = w, spot = first[3] }
             else
                 -- a teleport cast here, a flight from here: from where it starts
                 w.off = pts and sqrt((pts[1] - hx) ^ 2 + (pts[2] - hy) ^ 2) or 0
-                local p = Poly(1, 2.5)
-                p.hero = true
-                p[1], p[2] = hx, hy
-                st.heroPoly = p
                 for _, q0 in ipairs(lead.polys) do
                     local q = Poly(1, 2.5)
                     q.color, q.part = lead.color, lead
                     for i = 1, #q0 do q[i] = q0[i] end
                 end
+                if pts then st.lead = { x = pts[1], y = pts[2], w = w, spot = first[3] } end
             end
             if w.off > OFF then st.wantWalk = first[3] end
             for k = 2, #w.parts do
@@ -631,12 +637,7 @@ local function Shapes()
             end
         else
             st.wantWalk = first[3]
-            if same then
-                local p = Poly(1, 2.5)
-                p.hero = true
-                p[1], p[2], p[3], p[4] = hx, hy, first[1], first[2]
-                st.heroPoly = p
-            end
+            if same then st.lead = { x = first[1], y = first[2], straight = true, spot = first[3] } end
         end
     end
     for k = 2, math.min(#order, MAX_LEGS + 1) do
@@ -703,7 +704,7 @@ local function Dot(i)
     return d
 end
 
-local Tick
+local Tick, HeroLine
 local function Frame(view, level)
     if st.frame then return st.frame end
     local f = CreateFrame("Frame", nil, view)
@@ -870,6 +871,45 @@ local function Draw()
     for i = dots + 1, st.dotsShown or 0 do st.dots[i].o:Hide(); st.dots[i].c:Hide() end
     for i = nd + 1, st.nDisc do st.discs[i]:Hide() end
     st.shown, st.dotsShown, st.nDisc, st.scale = used, dots, nd, sc
+    st.drawn = true
+    HeroLine()
+end
+
+-- The one thing that follows the hero between rebuilds: a line from the hero to where the way
+-- goes on (the walk point the hero has reached, when the hero is off the walk; the start of a
+-- flight or teleport; the target itself, for a straight way). Two calls per update.
+function HeroLine()
+    local L, M = st.lead, Map()
+    local l = st.heroLine
+    local view, layer, sc
+    if M then view, layer, sc = M.View() end    -- (not "M and M.View()": and/or keep one value)
+    if not (L and view and sc and st.frame and On(CAT_PATH)) then
+        if l then l.o:Hide(); l.c:Hide() end
+        return
+    end
+    local hx, hy = M.Hero()
+    local tx, ty
+    if hx and L.walk then
+        local j = L.w.prog
+        tx, ty = L.walk[2 * j - 1], L.walk[2 * j]
+        if (tx - hx) ^ 2 + (ty - hy) ^ 2 < CONNECT * CONNECT then tx = nil end
+    elseif hx then
+        tx, ty = L.x, L.y
+    end
+    if not tx then
+        if l then l.o:Hide(); l.c:Hide() end
+        return
+    end
+    if not l then
+        l = { o = st.frame:CreateLine(nil, "ARTWORK", nil, 1), c = st.frame:CreateLine(nil, "ARTWORK", nil, 2) }
+        l.o:SetThickness(5); l.c:SetThickness(2.5)
+        l.o:SetColorTexture(0, 0, 0, 0.7)
+        l.c:SetColorTexture(WAY[1], WAY[2], WAY[3], 1)
+        st.heroLine = l
+    end
+    l.o:SetStartPoint("TOPLEFT", layer, hx * sc, -hy * sc); l.o:SetEndPoint("TOPLEFT", layer, tx * sc, -ty * sc)
+    l.c:SetStartPoint("TOPLEFT", layer, hx * sc, -hy * sc); l.c:SetEndPoint("TOPLEFT", layer, tx * sc, -ty * sc)
+    l.o:Show(); l.c:Show()
 end
 
 ---------------------------------------------------------------------------
@@ -929,17 +969,16 @@ local function Read()
     local spots = st.step and StepSpots(st.step, live) or {}
     local sig = Signature(spots)
     st.spots = spots
-    if sig ~= st.sig then
+    local changed = sig ~= st.sig
+    if changed then
         st.sig = sig
         ForgetLegs()
         Publish()
     end
-    Shapes()
-    Draw()
+    if changed or not st.drawn then Shapes(); Draw() end
     Ask()
     local hx, hy = Map().Hero()
-    st.hx, st.hy = hx, hy
-    st.rx, st.ry = hx, hy
+    st.rx, st.ry = hx, hy            -- (where FlowUp was read; the follow position is Tick's own)
 end
 
 -- a read a little after a game event, once FlowUp has dealt with it (one at a time)
@@ -966,16 +1005,25 @@ function Tick(el)
     sc = sc or 1
     if not st.rx or (((hx - st.rx) ^ 2 + (hy - st.ry) ^ 2) >= READ_MOVED * READ_MOVED and Now() - (st.readAt or 0) >= READ_GAP) then
         pcall(Read)
-        return
     end
-    if st.heroPoly and (not st.hx or ((hx - st.hx) ^ 2 + (hy - st.hy) ^ 2) * sc * sc >= MOVED * MOVED) then
+    local L = st.lead
+    if L and (not st.hx or ((hx - st.hx) ^ 2 + (hy - st.hy) ^ 2) * sc * sc >= MOVED * MOVED) then
         st.hx, st.hy = hx, hy
-        Shapes()
-        Draw()
-        Ask()
-    elseif st.wantWalk then
-        Ask()               -- (an ask held back by its gap)
+        if L.walk then
+            local w = L.w
+            Progress(w, L.walk, hx, hy)
+            if w.off > OFF then st.wantWalk = L.spot end
+            if w.prog - w.cut >= CUT_STEP then
+                Shapes(); Draw()            -- (the walked part cut off: a rebuild every CUT_STEP points)
+                return
+            end
+        elseif L.w then
+            L.w.off = sqrt((L.x - hx) ^ 2 + (L.y - hy) ^ 2)
+            if L.w.off > OFF then st.wantWalk = L.spot end
+        end
+        HeroLine()
     end
+    if st.wantWalk then Ask() end
 end
 
 ---------------------------------------------------------------------------
@@ -1013,7 +1061,10 @@ local function Hook()
     M.OnRedraw(Redraw)
     cm.RegisterCategory(CAT_AREA, { name = "FlowUp: target areas", addon = "FlowUp", order = 441, noCount = true })
     cm.RegisterCategory(CAT_PATH, { name = "FlowUp: way to the targets", addon = "FlowUp", order = 442, noCount = true })
-    M.OnToggle(function(id) if id == CAT_AREA or id == CAT_PATH then Draw(); Ask() end end)
+    M.OnToggle(function(id)
+        if id == CAT_PATH then st.journey = On(CAT_PATH) and JourneyNow() or nil end
+        if id == CAT_AREA or id == CAT_PATH then Draw(); Ask() end
+    end)
     M.Status(Status)
     -- Shortest Path's journey changing (a public callback, read only): our way moves beside it again
     local api = SPF()
@@ -1022,6 +1073,7 @@ local function Hook()
             if On(CAT_PATH) then st.journey = JourneyNow(); Draw() end
         end)
     end
+    st.journey = On(CAT_PATH) and JourneyNow() or nil
     st.hooked = true
     Read()
 end

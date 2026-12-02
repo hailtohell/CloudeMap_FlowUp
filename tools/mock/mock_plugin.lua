@@ -305,7 +305,9 @@ for line in io.lines(dir .. "/CloudeMap.toc") do
     if line:match("%.lua$") then toc[#toc+1] = line end
 end
 for _, name in ipairs(toc) do local f = assert(loadfile(dir .. "/" .. name)); f("CloudeMap", ns) end
+FORCE = true                -- (most checks below want a rebuild on each event, as if the targets changed)
 local function Fire(e, ...)
+    if FORCE and PNS and PNS.state then PNS.state.sig = nil end
     for _, f in ipairs(allFramesList) do local sc = rawget(f, "scripts"); if sc and sc.OnEvent then pcall(sc.OnEvent, f, e, ...) end end
 end
 Fire("ADDON_LOADED", "CloudeMap")
@@ -336,6 +338,7 @@ local stale = FlowUpPin({ s = { m = 1501, x = 1, y = 1 }, m = 1501, x = 1, y = 1
 local walkCalls, walkQ, walkRefuse = {}, {}, nil
 local walkFrom = {}
 ShortestPathForever = { API = { version = 2, minor = 13,
+    Subscribe = function(fn) SUBS = fn end,            -- (the journey's changes: called by the checks below)
     WalkPath = function(owner, from, to, cb)
         walkCalls[#walkCalls + 1] = owner
         walkFrom[#walkFrom + 1] = from == "player" and "player" or "place"
@@ -391,7 +394,7 @@ PNS.Read(); Ticks(2)
 print(("targets %d (want 3: one dup, none done) | lines %d | areas %d"):format(Pins(), Lines(), #(PNS.state.areas or {})))
 local first = C.pins[1]
 print(("first pin: map %s %.2f %.2f tex %s | second (a kill target) %s"):format(first.map, first.x, first.y, tostring(first.texture), tostring(C.pins[2].texture)))
-print("hero line: " .. tostring(PNS.state.heroPoly ~= nil))
+print("hero line: " .. tostring(PNS.state.lead ~= nil))
 
 -- tooltips: FlowUp's own, then a target FlowUp has no pin for
 first.onEnter(view, first); first.onLeave(view, first)
@@ -401,9 +404,10 @@ print(("other target (same step): enter %d"):format(ENTER))
 
 -- the hero walks: the line follows; a long walk reads FlowUp again
 local r0 = PNS.state.reads
-local h0 = PNS.state.heroPoly and PNS.state.heroPoly[1]
+local function HeroEnd() local l = PNS.state.heroLine; return l and rawget(l.c, "shown") and l.c.sp0 and l.c.sp0[1] end
+local h0 = HeroEnd()
 pu, pv = 0.503, 0.5; frames(2); Ticks(3)
-local h1 = PNS.state.heroPoly and PNS.state.heroPoly[1]
+local h1 = HeroEnd()
 print(("short walk: hero end moved %s, reads +%d"):format(tostring(h0 ~= h1), PNS.state.reads - r0))
 pu, pv = 0.9, 0.9; frames(2); Ticks(10)
 print(("long walk: reads +%d"):format(PNS.state.reads - r0))
@@ -425,7 +429,7 @@ step2.m = 1530
 p1.sp = { s = step2, m = 1530, x = 50, y = 50 }; Fire("QUEST_LOG_UPDATE"); RunLaters()
 p1:Hide(); Fire("QUEST_LOG_UPDATE"); RunLaters()
 print(("pin hidden, target %s: targets %d | %s"):format("on 1530 (other continent)", Pins(), PNS.state.src))
-local hl = PNS.state.heroPoly ~= nil
+local hl = PNS.state.lead ~= nil
 print("hero line across continents (want false): " .. tostring(hl))
 -- the same with the target on our continent: FlowUp would show it, so it is gone
 step2.m = 1501
@@ -590,7 +594,7 @@ do
         { mode = "flight", from = { map = 1501, x = 0.52, y = 0.48 }, to = { map = 1503, x = 0.3, y = 0.3 } } },
         goal = { map = 1503, x = 0.3, y = 0.3, title = "x" } } end
     api.Guidance = function() return { index = 1, waypoints = { { map = 1501, x = 0.5, y = 0.5 }, { map = 1501, x = 0.51, y = 0.495 }, { map = 1501, x = 0.52, y = 0.48 } } } end
-    PNS.Read()
+    SUBS()                      -- Shortest Path says its journey changed
     -- the walk's dots move by the dots' rims (9 px), the flight's line by the lines' outlines (5 px)
     local moved9, firstWalk = 0, 0
     local after = Dots()
@@ -638,10 +642,12 @@ do
     GameTooltip = keepTT
     print("tooltip route lines: " .. table.concat(added, " | "))
     api.Journey, api.Guidance = nil, nil
-    PNS.Read()
+    SUBS()
     -- carried away (a flight): far off the first walk, so the route is asked for again
     planCalls = {}
-    pu, pv = 0.5, 0.7; frames(2); PNS.state.walks.askedAt = -1e9; Ticks(3)
+    Ticks(1)                    -- (Tick follows the hero all the time in game; here only when asked)
+    pu, pv = 0.5, 0.7; frames(2); PNS.state.walks.askedAt = -1e9
+    Ticks(3)
     print("after being carried off the route, asks: " .. table.concat(planCalls, ","))
     for _, f in ipairs(planQ) do f() end; planQ = {}
     api.PlanRoute, api.minor = nil, 13
@@ -663,6 +669,42 @@ do
     C_Map.GetMapInfoAtPosition = GIP
 end
 
+-- the cost of walking with a route on the map: the route is built once, the hero is followed by one
+-- line, and the walked part is cut off every CUT_STEP points
+do
+    FORCE = false
+    local api = ShortestPathForever.API
+    api.minor = 15
+    local n = 40
+    api.PlanRoute = function(owner, from, to, cb)
+        local w = {}
+        for i = 0, n do w[#w + 1] = { map = 1501, x = 0.5 + 0.1 * i / n, y = 0.5 } end
+        cb({ seconds = 120, legs = { { mode = "walk", text = "Walk", seconds = 120, from = w[1], to = w[#w], waypoints = w } } })
+        return function() end
+    end
+    pu, pv = 0.5, 0.5; frames(2)
+    PNS.state.walks.walk = nil; PNS.state.walks.askedAt = -1e9; PNS.state.walks.failKey = nil; PNS.state.sig = nil
+    Fire("QUEST_LOG_UPDATE"); RunLaters()
+    local calls, shapes = 0, 0
+    local SP, SSP = Obj.SetPoint, Obj.SetStartPoint
+    Obj.SetPoint = function(...) calls = calls + 1; return SP(...) end
+    Obj.SetStartPoint = function(...) calls = calls + 1; return SSP(...) end
+    local polysSeen = PNS.state.polys
+    local steps = 25
+    for i = 1, steps do
+        pu = 0.5 + 0.1 * i / n           -- one walk point per tick, along the walk
+        frames(1); Ticks(1)
+        if PNS.state.polys ~= polysSeen then shapes = shapes + 1; polysSeen = PNS.state.polys end
+    end
+    Obj.SetPoint, Obj.SetStartPoint = SP, SSP
+    print(("walking %d ticks along a route: %d rebuilds (one per %d points), %d frame placement calls in all (%.0f a tick)"):format(
+        steps, shapes, 10, calls, calls / steps))
+    api.PlanRoute, api.minor = nil, 13
+    pu, pv = 0.5, 0.5; frames(2)
+    FORCE = true
+    PNS.state.walks.walk = nil; PNS.state.walks.askedAt = -1e9; Fire("QUEST_LOG_UPDATE"); RunLaters(); RunWalks(); RunWalks()
+end
+
 -- zoom, toggle
 local before = Lines()
 view.scripts.OnMouseWheel(view, 1); frames(3)
@@ -671,7 +713,7 @@ local function Discs() local n = 0 for _, d in ipairs(PNS.state.discs) do if raw
 print(("menu: %s | %s | %s"):format(CloudeMap.cats.flowup.name, tostring(CloudeMap.cats.flowupareas and CloudeMap.cats.flowupareas.name), tostring(CloudeMap.cats.flowuppath and CloudeMap.cats.flowuppath.name)))
 print(("all on: lines %d discs %d pins %d"):format(Lines(), Discs(), Pins()))
 CloudeMap.SetEnabled("flowupareas", false); frames(2)
-print(("areas off: lines %d (the way only) discs %d"):format(Lines(), Discs()))
+print(("areas off: lines %d (the way's lines only: the walk is dots, and the hero is on it) discs %d"):format(Lines(), Discs()))
 CloudeMap.SetEnabled("flowuppath", false); frames(2)
 print(("areas and path off: lines %d discs %d"):format(Lines(), Discs()))
 CloudeMap.SetEnabled("flowupareas", true); frames(2)
