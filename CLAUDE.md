@@ -76,99 +76,80 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
   right-click calls FlowUp's public slash command `SlashCmdList.FLOWUPWAY("clear")` (`/fway clear`,
   Andy's choice over calling its pin's OnMouseUp), then reads again. No menu: it goes at once.
   FlowUp also removes it within 10 yards (no event: the walking re-read picks that up).
-- **Shapes** (canvas units, redrawn on zoom): each area as a FlowUp-style disc (`Media\circle`,
-  alpha 0.13) and ring (48 segments), radius in yards via `C_Map.GetMapWorldSize` (fallback
-  `GetWorldPosFromMapPos` at 0,0 and 1,1); the **way**: from the hero to the nearest target, then
-  fainter legs on through the rest (nearest first, at most 8 walked). No hero line in an instance
-  or when the target is on another continent.
-- **Walking paths come from Shortest Path Forever** (Andy, 2026-11-27: "so I can use both at the
-  same time"), an optional dependency (`## OptionalDeps: ShortestPathForever` in the TOC: loaded
-  first when installed, never required; every use goes through `SPF()`, which finds its API or nil): its public `ShortestPathForever.API.WalkPath(owner, from, to, callback)` (API 2.7+,
-  `Core/APIWalks.lua`), with places as `{ map = uiMapID, x, y }` (0..1); the answer is
-  `{ waypoints = { {map, x, y} ... }, yards, navVersion }` or nil and a reason (`combat`,
-  `nodata`, `loading`, `invalid`, ...). It runs on Shortest Path's own path queue and frame budget,
-  starts no journey and keeps one request per owner, so it never touches Shortest Path's own
-  journey. Owners: `"CloudeMap_FlowUp"` for the hero's walk, `"CloudeMap_FlowUp legs"` for the legs
-  (one at a time, cached until the step changes). The hero's walk is asked again when the nearest
-  target changes or the hero is more than 2 canvas units (about 23 yards) off it, at most every 2 s
-  (10 s after a failure for the same target); the line runs from the hero to the walk point
-  nearest the hero (searched 40 points ahead of the last). In combat, without Shortest Path, or on
-  failure the line is straight; `PLAYER_REGEN_ENABLED` asks again. Nothing is asked while the way's
-  toggle is off. FlowUp's own walking path (`WalkLine.lua`) stays private and unused.
-- **The hero's walk starts at `"player"`** where Shortest Path offers it (API 2.13, its 1.49.0, from
-  Andy's report #1409): on the floor the player is on, as its journeys do, so a walk from inside
-  Ironforge leaves through the gates instead of over the mountain. Older APIs, or a refusal
-  `"unavailable"` (no live place: instance, taxi), fall back to the player's map position. Legs
-  between targets start from places, as before. `/cmap status` says which ("from your floor" or
-  "from your map position").
-- **The hero's way is Shortest Path's full route** from its 1.50.3 (API 2.15): `API.PlanRoute(owner,
-  from, to, callback)` (Andy's request, its #1445) plans the route a journey would take, with the
-  player's own route settings (hearthstone, teleports, flights, boats, walks), and answers
-  `{ seconds, legs = { { mode, text, seconds, from?, to?, waypoints? } }, navVersion }` without
-  starting any journey, guidance or pin. One request per owner (`"CloudeMap_FlowUp"`), refusals as
-  `WalkPath`. `Parts` turns it into what is drawn, **as CloudeMap_ShortestPath 0.1.4 draws a
-  journey** (Andy, 2026-11-29: "feature parity"): a walk as breadcrumb dots along its `waypoints`
-  (Shortest Path's `media\Dot`: 6 px dot over a 9 px dark rim, every 11 px, at most 1200, wider apart
-  beyond; straight from/to when it has no bends; lines instead of dots without Shortest Path, as
-  the texture is its), a flight along its flight paths and a boat or zeppelin along the ship's
-  path round the land (`Paths.lua`: `ns.FlightPath`, `ns.ShipPath`, the plugin's FlightPath /
-  LegPath / Trace / Bridge, returning flat canvas lists), every other leg straight; each in
-  Shortest Path's colour for its kind (`LEG_COLOR`: flight green, boat blue, zeppelin red-orange,
-  lift and tram orange, teleport, portal and passage purple), tinted blue. The first leg is drawn
-  full, later legs recede (`LATER_A` 0.45, the plugin's `LATER`). The walked legs between group
-  targets are dots too.
-- **Transport data:** `Transit.lua` and `Lanes.lua` are copies of CloudeMap_ShortestPath's (0.1.4;
-  generated there from Shortest Path Forever 1.50.4 by its `tools/gen_transit.py` and
-  `gen_lanes.py`). When that plugin regenerates them, copy them here again (only the first comment
-  line names this plugin). They are loaded into this addon's own namespace (`ns.TRANSIT`,
-  `ns.LANES`).
+- **Two ways to draw the way** (Andy, 2026-12-02: "work independently of shortestpath as a baseline
+  and if cloudemap_shortestpath is detected then using its interface"; the baseline "the most basic
+  way, the way flowup handles it"):
+  - **Baseline (no CloudeMap_ShortestPath):** straight lines, drawn here. From the hero to the
+    nearest target (`HeroLine`), then fainter (`LATER_A` 0.45) on through the rest, nearest first.
+    Nothing is asked of Shortest Path Forever, even when it is installed. No hero line in an
+    instance or when the target is on another continent.
+  - **With CloudeMap_ShortestPath** (`CMSP()`: global `CloudeMap_ShortestPath`, `version` >= 1,
+    `ShowRoute` a function; its 0.1.5): the route comes from Shortest Path Forever (which that plugin
+    needs; `SPF()` finds its API only alongside `CMSP()`), and this plugin hands it to
+    `CloudeMap_ShortestPath.ShowRoute("CloudeMap_FlowUp", { legs = ... }, { colour = WAY, tint = BLUE,
+    tintBy = TINT, full = 1, later = LATER_A })` each time it changes, and `HideRoute` when there is
+    none, the way is toggled off, or the route was refused. That plugin draws it as it draws the
+    journey (walk dots, flight paths, ship routes round the land, leg colours tinted blue, later
+    legs fainter) and places it beside its journey where both are the same leg. Nothing of
+    Shortest Path's drawing (`Transit.lua`, `Lanes.lua`, `Paths.lua`, dots, side-by-side) lives
+    here any more (removed in 0.4.0). The areas, the pins and the hero's line stay ours.
+- **Asking Shortest Path** (only with CloudeMap_ShortestPath): `API.PlanRoute(owner, from, to, cb)`
+  (API 2.15, its 1.50.3, Andy's request #1445: the route a journey would take with the player's
+  route settings, `{ seconds, legs = { { mode, text, seconds, from, to, waypoints? } } }`, no
+  journey started), else `API.WalkPath` (2.7: `{ waypoints }`, made into one walk leg). From
+  `"player"` (2.13, its 1.49.0, Andy's report #1409: the player's floor, so a walk out of Ironforge
+  goes through the gates); on `"unavailable"` or older APIs from the player's map position.
+  Owners: `"CloudeMap_FlowUp"` for the hero's route, `"CloudeMap_FlowUp legs"` for the walks between
+  the other targets (`WalkPath`, one at a time, at most 8, cached until the step changes; handed on
+  with the route as later walk legs). The route is asked again when the nearest target changes or
+  the hero is more than `OFF` 2 canvas units (~23 yards) off it, at most every 2 s (10 s after a
+  failure for the same target); `PLAYER_REGEN_ENABLED` asks again after combat. Nothing is asked
+  while the way's toggle is off or in flight.
+- **Following the hero** (this plugin's part; Shortest Path does not expose its own tracking): the
+  first walk's waypoints are placed on the canvas once (`Lead`); `Progress` finds the point nearest
+  the hero among the next 40 (`AHEAD`); each time it passes one, the walked part is cut and the
+  route handed on again (`Show`; at least two waypoints are kept). `Advance` drops a leg as the
+  journey moves on a step: at the end of the walk under way (within `CONNECT`), on boarding a flight
+  (the legs before it dropped) and on landing (the flight dropped, the route asked for again).
+  Boarding and landing: `PLAYER_CONTROL_LOST` / `PLAYER_CONTROL_GAINED`, then `UnitOnTaxi` 0.5 s
+  later (`TaxiCheck`). The hero's line runs from the hero to the walk point reached when more than
+  `CONNECT` (0.8 canvas units) off it, to the start of a first flight or teleport, or to the target
+  on a straight way; hidden in flight.
+- **Zoom:** CloudeMap_ShortestPath 0.1.5 re-places another plugin's route on a zoom only while it
+  has a journey of its own (its `Redraw` looks at `s.polys`/`s.hover`), so `Redraw` here hands the
+  route on again when the scale changes. Drop that once its `Redraw` counts `s.routes`.
 - **The route in the tooltip:** below FlowUp's own tooltip on the pin the route leads to,
-  `RouteTip` adds "Route" with its time and the steps (`leg.text`, at most 12, the first white, the
-  rest gold), worded as CloudeMap_ShortestPath's goal pin.
-- **Told apart from Shortest Path's own journey** (Andy, 2026-11-29): FlowUp's way is tinted blue
-  (walks `WAY` 0.1, 0.45, 1; the other legs' colours mixed 35 % towards `BLUE`), areas keep FlowUp's
-  cyan. **Side by side where it is the same:** `JourneyNow` reads Shortest Path's `Journey()` legs
-  (kind and both ends, placed with plain `ToCanvas` as CloudeMap_ShortestPath places them) and the
-  walk under way along `Guidance().waypoints`. A part of our route is the journey's leg when the
-  kind matches and both ends lie within `MATCH` (1.5 canvas units), or, for our first walk against
-  the journey's first leg, the far end alone (both start where the hero was): the whole part is
-  moved. Otherwise a walk's points within `SHARED` (3 px) of the walk under way, running the same
-  way, are moved. Moved means to the right of our own direction by both lines' width, so they
-  touch: 9 px for dots (two 9 px rims), `TOUCH` 5 px for lines (two 5 px outlines). The journey
-  is read on each `Shapes` and on Shortest Path's public `Subscribe` callback.
+  `RouteTip` adds "Route" with its time and the steps (`leg.text` of the legs left, at most 12, the
+  first white, the rest gold), worded as CloudeMap_ShortestPath's goal pin. Only for a PlanRoute
+  route.
+- **Areas:** each as a FlowUp-style disc (`Media\circle`, alpha 0.13) and ring (48 segments),
+  radius in yards via `C_Map.GetMapWorldSize` (fallback `GetWorldPosFromMapPos` at 0,0 and 1,1), in
+  FlowUp's cyan `ACCENT`.
 - **Cities drawn bigger (Ironforge):** CloudeMap draws a city with its own map enlarged on top of
-  its zone and places the hero there, while Shortest Path names a walk's points on the zone (Dun
-  Morogh). `Deepest` moves each walk point, and each target (`Where`, cached on the spot), onto
-  the deepest child map at that place (`C_Map.GetMapInfoAtPosition` and `GetMapRectOnMap`, up to 3
-  levels), so the walk through Ironforge is drawn on Ironforge's map. Andy's report, 2026-11-27:
-  the line jumped from the hero in Ironforge straight to the gate.
-- **Lines** are CloudeMap-style `CreateLine` pairs (long walks thinned to a segment every 4 screen
-  pixels, at most 1500): dark outline plus FlowUp's default accent
-  `0, 0.69, 0.81`, on the plugin's own frame at the pins' level, anchored to CloudeMap's pin layer.
-- **When it reads and draws** (Andy, 2026-12-02: as light as CloudeMap_ShortestPath, which has no
-  timer of its own):
+  its zone and places the hero there, while Shortest Path names points on the zone (Dun Morogh).
+  `Deepest` moves each target (`Where`, cached on the spot) and each walk point followed onto the
+  deepest child map there (`GetMapInfoAtPosition` and `GetMapRectOnMap`, up to 3 levels).
+- **Lines** are CloudeMap-style `CreateLine` pairs (dark outline plus colour, at most 1500) on the
+  plugin's own frame at the pins' level, anchored to CloudeMap's pin layer.
+- **When it reads and draws** (as light as CloudeMap_ShortestPath, which has no timer of its own):
   - FlowUp's pins are read at login, 0.4 s after quest, zone, level and entering-world events and
     leaving combat (one `C_Timer.After` at a time), and after a walk of about 30 yards (2.5 canvas
     units, at most once a second), because FlowUp ticks some steps by arriving somewhere.
-  - **Everything is built (`Shapes`) and placed (`Draw`) only when something changes:** FlowUp's
-    targets (`Read` rebuilds only when their signature changed), a route answer (`Refresh`), the
-    journey (Shortest Path's `Subscribe`: the only place `JourneyNow` is called, besides the hook
-    and the way's toggle), a zoom (`OnRedraw`), a toggle, and the hero having walked `CUT_STEP`
-    (10) points of the first walk, when the walked part is cut off.
-  - **Between, the hero is followed by one line** (`HeroLine`, two `SetPoint` calls): from the hero
-    to the walk point reached when the hero is more than `CONNECT` (0.8 canvas units, ~9 yards) off
-    the walk, to the start of a first flight or teleport, or to the target on a straight way.
-    `Tick` (the plugin's frame's OnUpdate, a child of CloudeMap's view, so it runs only while
+  - `Shapes` (canvas units) runs only when something changes: the targets' signature (`Read`), a
+    route answer (`Refresh`), a toggle, a leg dropped, or once the hero is placed if it was not
+    (`st.heroless`). A zoom only re-places (`Draw`).
+  - `Tick` (OnUpdate of the plugin's frame, a child of CloudeMap's view, so it runs only while
     CloudeMap is shown; every 0.2 s, acting when the hero moved 2 screen pixels) keeps the
-    progress (`Progress`: nearest of the next 40 walk points), asks for a new route when the hero
-    is more than 2 canvas units off, and moves that line.
-  - The mock measures it: 25 ticks walking along a 40-point route cost 2 rebuilds and ~12 frame
-    placement calls a tick (before: 25 rebuilds, ~124 a tick, and up to 1200 dots each).
+    progress, cuts, advances, asks when off the route, and moves the hero's line. The mock: walking
+    a 40-point route, passing a point each tick, costs no rebuild, one `ShowRoute` per point and
+    ~2 of our frame calls a tick.
 - **Toggles** (CloudeMap's Pins list, Other addons → FlowUp), each on its own: `flowup` the pins,
-  `flowupareas` the areas (discs and rings), `flowuppath` the way (hero line and legs). The last two
-  are categories with no pins (`noCount`), used only as switches; `OnToggle` redraws.
+  `flowupareas` the areas (discs and rings), `flowuppath` the way (hero line, straight legs, and the
+  route handed to CloudeMap_ShortestPath). The last two are categories with no pins (`noCount`),
+  used only as switches.
 - `/cmap status` gives targets, where the step came from, FlowUp pins shown, lines, reads, the way
-  (Shortest Path's walk and its points, or straight and why) and the legs walked.
+  (straight and why, or Shortest Path's route or walk, its legs and time, drawn by CloudeMap:
+  Shortest Path) and the legs walked.
 
 ## Tools
 
@@ -180,12 +161,13 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
 - `tools/mock/`: a Lua 5.1 mock of the game (from `CloudeMap_ShortestPath/tools/mock/`, loading
   CloudeMap by its TOC). Needs CloudeMap's folder:
   `PLUGIN_DIR=<this repo> python3 -I tools/mock/run_mock.py <CloudeMap folder> xy tools/mock/mock_plugin.lua`.
-  It fakes FlowUp's minimap pins and checks targets, dedupe, done targets, icon, tooltips, the hero
-  line following, re-reads, another continent, FlowUp's pin option off, `/way` right-click, Shortest Path's walks (answer,
-  progress, off the way, combat, toggle off, not installed), a point in a city, the `"player"` start (2.13, unavailable,
-  2.11), PlanRoute (2.15: parts, leg colours, asking again when carried off, beside a shared
-  journey by leg and by the walk under way, dots moved 9 px and lines 5 px, blue dots, later legs
-  receding, the route in the tooltip), zoom, the three toggles and status.
+  It fakes FlowUp's minimap pins, Shortest Path's API and CloudeMap_ShortestPath's `ShowRoute` /
+  `HideRoute`, and checks targets, dedupe, done targets, icons, tooltips, the hero line following,
+  re-reads, another continent, FlowUp's pin option off, `/way` right-click, the baseline (no
+  Shortest Path calls, straight legs), the route handed on (walks, colours, cut while walking, off
+  the way, combat, toggle off, Shortest Path Forever missing), the `"player"` start (2.13,
+  unavailable, 2.11), PlanRoute (2.15, the tooltip, carried off), a point in a city, the cost of
+  walking, a flight (arriving, boarding, in flight, landing), zoom, the toggles and status.
 
 ## Open items
 
@@ -196,4 +178,4 @@ guide targets on CloudeMap's seamless world map, with their areas and the way to
   nothing is found (status shows 0 pins).
 - A bridge file inside FlowUp (`FlowUpBridge` global) would give exact targets and change
   callbacks; Andy turned it down for now.
-- **Not yet checked in game:** Shortest Path's walks on CloudeMap (into caves, across zone edges).
+- **Not yet checked in game:** the route through CloudeMap_ShortestPath's `ShowRoute` (0.4.0).

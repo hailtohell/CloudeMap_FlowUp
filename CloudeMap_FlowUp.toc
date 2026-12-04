@@ -1,13 +1,10 @@
 ## Interface: 16001
 ## Title: CloudeMap: FlowUp
-## Notes: Shows FlowUp Forever's guide targets on CloudeMap, with their areas and the way to them (Shortest Path's route, drawn as CloudeMap's Shortest Path plugin draws journeys).
-## Version: 0.3.1
+## Notes: Shows FlowUp Forever's guide targets on CloudeMap, with their areas and the way to them (with CloudeMap: Shortest Path, Shortest Path's route).
+## Version: 0.4.0
 ## Category: Map
 ## Dependencies: CloudeMap, FlowUp
-## OptionalDeps: ShortestPathForever
+## OptionalDeps: CloudeMap_ShortestPath, ShortestPathForever
 ## IconTexture: Interface\AddOns\CloudeMap_FlowUp\Gfx\Icon
 
-Transit.lua
-Lanes.lua
-Paths.lua
 FlowUp.lua
